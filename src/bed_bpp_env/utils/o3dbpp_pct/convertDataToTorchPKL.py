@@ -14,8 +14,10 @@ from tqdm import tqdm
 
 from bed_bpp_env.environment import MAXHEIGHT_TARGET, SIZE_EURO_PALLET, SIZE_ROLLCONTAINER
 from bed_bpp_env.utils import OUTPUTDIRECTORY
+from bed_bpp_env.utils.configuration import create_output_directory
 
 logger = logging.getLogger(__name__)
+create_output_directory()  # the log file is written to the output directory
 loggingfile = OUTPUTDIRECTORY.joinpath("torchconverter_logs.log")
 logger.addHandler(logging.FileHandler(loggingfile))
 

@@ -2,7 +2,6 @@
 Similar to `PalletizingEnvironment`, but with little changes for the tasks with preview and selection.
 """
 
-import configparser
 import copy
 import logging
 from typing import Tuple
@@ -16,15 +15,14 @@ from bed_bpp_env.environment.cuboid import Cuboid
 from bed_bpp_env.environment.space_3d import Space3D
 from bed_bpp_env.evaluation.kpis import KPIs
 from bed_bpp_env.utils import PARSEDARGUMENTS
-from bed_bpp_env.utils.configuration import USEDCONFIGURATIONFILE
+from bed_bpp_env.utils.configuration import read_used_configuration
 
 logger = logging.getLogger(__name__)
 
 
 RENDER = PARSEDARGUMENTS.get("visualize", False)
 
-conf = configparser.ConfigParser()
-conf.read(USEDCONFIGURATIONFILE)
+conf = read_used_configuration()
 
 
 class SimPalEnv(gym.Env):

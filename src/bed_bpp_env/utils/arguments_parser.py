@@ -6,7 +6,7 @@ import argparse
 import configparser
 import logging
 
-from bed_bpp_env.utils.configuration import USEDCONFIGURATIONFILE
+from bed_bpp_env.utils.configuration import USEDCONFIGURATIONFILE, create_output_directory
 
 parser = argparse.ArgumentParser(description=__doc__, fromfile_prefix_chars="@")
 
@@ -36,6 +36,9 @@ def addGroupToParser(title, description=""):
 
 def parse():
     parsedArguments.update(vars(parser.parse_args()))
+
+    # parsing the arguments marks a run of a script, only then the output folder is created
+    create_output_directory()
 
     if parsedArguments.get("debug", False):
         changeLoggingBasicConfiguration(logging.DEBUG)

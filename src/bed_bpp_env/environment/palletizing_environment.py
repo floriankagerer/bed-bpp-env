@@ -4,7 +4,6 @@ The module `PalletizingEnvironment` contains a class that is based on OpenAI's `
 Depending on the task, e.g., `"O3DBP-k-s"`, the dictionary that contains additional information after a `reset` or `step` call, holds a different amount of next items. The `s` items an agent can choose to place next are stored in this dictionary with the key `"next_items_selection"`. In order to know which `k-s` items come after the selection, get the list that is stored with the key `"next_items_preview"` in the info dictionary.
 """
 
-import configparser
 import json
 import logging
 import platform
@@ -26,15 +25,14 @@ from bed_bpp_env.environment.lc import LC
 from bed_bpp_env.environment.space_3d import Space3D
 from bed_bpp_env.evaluation.kpis import KPIs
 from bed_bpp_env.utils import OUTPUTDIRECTORY, PARSEDARGUMENTS
-from bed_bpp_env.utils.configuration import USEDCONFIGURATIONFILE
+from bed_bpp_env.utils.configuration import read_used_configuration
 from bed_bpp_env.visualization.palletizing_environment_visualization import PalletizingEnvironmentVisualization
 
 RENDER = PARSEDARGUMENTS.get("visualize", False)
 
 logger = logging.getLogger(__name__)
 
-conf = configparser.ConfigParser()
-conf.read(USEDCONFIGURATIONFILE)
+conf = read_used_configuration()
 
 
 class PalletizingEnvironment(gym.Env):

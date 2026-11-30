@@ -2,15 +2,17 @@
 This script evaluates a packing plan, i.e., a Blender stability check is performed and the KPIs of the packing plan
 are calculated.
 
-In contrast to `script_evaluate_packing_plan.py`, the Blender stability checks of the orders are run in parallel. Every
-stability check runs in its own Blender subprocess. To this end, a pool of threads is sufficient, since every thread
-only waits for its subprocess. The calculation of the KPIs and writing the results are done sequentially afterwards.
+In contrast to `script_evaluate_packing_plan.py`, the orders are evaluated in parallel. Every Blender stability check
+runs in its own Blender subprocess. To this end, a pool of threads is sufficient, since every thread only waits for its
+subprocess. The KPIs are calculated in a pool of processes, because the calculation is done in Python and would be
+limited by the GIL in threads. The calculation for an order starts as soon as its stability check is finished. Writing
+the results is done at the end.
 """
 
 import json
 import logging
 import os
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from pathlib import Path
 from time import perf_counter
 
@@ -106,6 +108,24 @@ def create_order_for_packing_plan(
     return Order.from_dict(order_init_kwargs)
 
 
+def evaluate_packing_plan(packing_plan: PackingPlan, order: Order, evaluation_output_dir: Path) -> dict:
+    """
+    Calculates the KPIs of the given packing plan. This function runs in a worker process.
+
+    Args:
+        packing_plan (PackingPlan): The packing plan that is evaluated.
+        order (Order): The order for that the packing plan was generated.
+        evaluation_output_dir (Path): The directory that contains the results of the Blender stability checks. It is
+            passed since a worker process determines its own output directory when it imports the modules.
+
+    Returns:
+        dict: The values of the KPIs of the packing plan.
+    """
+    from bed_bpp_env.evaluation.packing_plan_evaluator import PackingPlanEvaluator
+
+    return PackingPlanEvaluator(evaluation_output_dir).evaluate(packing_plan, order)
+
+
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
 if __name__ == "__main__":
@@ -150,7 +170,8 @@ if __name__ == "__main__":
         f"--{ARG_NAME_WORKERS}",
         type=int,
         default=DEFAULT_NUMBER_OF_WORKERS,
-        help="Defines how many Blender stability checks run in parallel. Defaults to the number of CPU cores minus one.",
+        help="Defines how many stability checks and how many KPI calculations run in parallel. Defaults to the number "
+        "of CPU cores minus one.",
     )
     utils.arguments_parser.parse()
     args = PARSEDARGUMENTS
@@ -196,42 +217,53 @@ if __name__ == "__main__":
         )
         return perf_counter() - start_time
 
-    # Start the stability checks in parallel
-    logger.info(f"run {len(packing_plans)} stability checks with {number_of_workers} workers")
-    start_time_stability_checks = perf_counter()
-    checked_packing_plan_ids: set[str] = set()
+    # Start the stability checks in parallel and the calculation of the KPIs as soon as a stability check is finished
+    logger.info(f"run {len(packing_plans)} evaluations with {number_of_workers} workers")
+    start_time_evaluation = perf_counter()
+    kpis_of_packing_plans: dict[str, dict] = {}
     failed_packing_plan_ids: list[str] = []
-    with ThreadPoolExecutor(max_workers=number_of_workers) as executor:
-        futures = {executor.submit(run_stability_check, packing_plan): packing_plan for packing_plan in packing_plans}
-        for future in as_completed(futures):
-            packing_plan = futures[future]
+    with (
+        ThreadPoolExecutor(max_workers=number_of_workers) as stability_check_executor,
+        ProcessPoolExecutor(max_workers=number_of_workers) as kpi_executor,
+    ):
+        stability_check_futures = {
+            stability_check_executor.submit(run_stability_check, packing_plan): packing_plan
+            for packing_plan in packing_plans
+        }
+        kpi_futures = {}
+        for future in as_completed(stability_check_futures):
+            packing_plan = stability_check_futures[future]
             try:
                 duration = future.result()
             except Exception:
                 logger.exception(f"blender stability check of {packing_plan.id} failed")
                 failed_packing_plan_ids.append(packing_plan.id)
                 continue
-            checked_packing_plan_ids.add(packing_plan.id)
-            logger.info(
-                f"blender stability check of {packing_plan.id} took {round(duration, 3)} seconds "
-                f"({len(checked_packing_plan_ids) + len(failed_packing_plan_ids)}/{len(packing_plans)} done)"
+            logger.info(f"blender stability check of {packing_plan.id} took {round(duration, 3)} seconds")
+            kpi_future = kpi_executor.submit(
+                evaluate_packing_plan, packing_plan, orders[packing_plan.id], EVALOUTPUTDIR
             )
-    logger.info(f"all blender stability checks took {round(perf_counter() - start_time_stability_checks, 3)} seconds")
+            kpi_futures[kpi_future] = packing_plan
+        logger.info(f"all blender stability checks took {round(perf_counter() - start_time_evaluation, 3)} seconds")
 
-    # Evaluate the packing plans with the evaluator in the order of the given packing plans
+        for future in as_completed(kpi_futures):
+            packing_plan = kpi_futures[future]
+            try:
+                kpis_of_packing_plans[packing_plan.id] = future.result()
+            except Exception:
+                logger.exception(f"evaluation of {packing_plan.id} failed")
+                failed_packing_plan_ids.append(packing_plan.id)
+    logger.info(f"complete evaluation of all orders took {round(perf_counter() - start_time_evaluation, 3)} seconds")
+
+    # Add the KPIs in the order of the given packing plans
     for packing_plan in packing_plans:
-        if packing_plan.id not in checked_packing_plan_ids:
-            continue
-        start_time = perf_counter()
-        packing_plan_evaluator.evaluate(packing_plan, orders[packing_plan.id])
-        logger.info(
-            f"evaluation of order/packing plan {packing_plan.id} took {round(perf_counter() - start_time, 3)} seconds"
-        )
+        if packing_plan.id in kpis_of_packing_plans:
+            packing_plan_evaluator.add_evaluation_kpis(kpis_of_packing_plans[packing_plan.id])
 
     packing_plan_evaluator.writeToFile(number_of_items_in_order_sequence)
 
     if failed_packing_plan_ids:
         logger.error(
-            f"{len(failed_packing_plan_ids)} stability checks failed and are not evaluated: {failed_packing_plan_ids}"
+            f"{len(failed_packing_plan_ids)} evaluations failed and are not in the results: {failed_packing_plan_ids}"
         )
         raise SystemExit(1)

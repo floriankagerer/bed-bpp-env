@@ -5,6 +5,7 @@ This module contains a packing plan evaluator class.
 import ast
 import logging
 import shutil
+from pathlib import Path
 from typing import Literal
 
 import pandas as pd
@@ -44,7 +45,14 @@ class PackingPlanEvaluator:
         The target that represents the rebuilt packing plan.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, evaluation_output_dir: Path = EVALOUTPUTDIR) -> None:
+        """
+        Args:
+            evaluation_output_dir (Path): The directory that contains the file `stability.txt` with the results of the
+                Blender stability checks. Defaults to the evaluation output directory of the current run.
+        """
+        self._evaluation_output_dir = evaluation_output_dir
+        """The directory that contains the results of the Blender stability checks."""
         self._evaluation_kpis = []
         """The values of the KPIs for each order that are stored in a file."""
         self._order_id = ""
@@ -70,7 +78,7 @@ class PackingPlanEvaluator:
         """
         VAL_STABLE, VAL_UNSTABLE = 1, 0
 
-        with open(EVALOUTPUTDIR.joinpath("stability.txt")) as file:
+        with open(self._evaluation_output_dir.joinpath("stability.txt")) as file:
             stability_information = file.readlines()
 
         # the last line from the file should be the correct
@@ -325,6 +333,16 @@ class PackingPlanEvaluator:
 
         self._evaluation_kpis.append(kpis_dict)
         return kpis_dict
+
+    def add_evaluation_kpis(self, kpis: dict) -> None:
+        """
+        Adds the KPIs of a packing plan that was evaluated elsewhere, e.g., by an evaluator in another process, so that
+        they are written to the file.
+
+        Args:
+            kpis (dict): The values of the KPIs as returned by `evaluate`.
+        """
+        self._evaluation_kpis.append(kpis)
 
     def writeToFile(self, totalamountitems: int = 1) -> None:
         """Writes the stored values of the KPIs to a file with name `"evaluation.xlsx"`."""

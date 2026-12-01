@@ -19,8 +19,10 @@ import numpy as np
 from tqdm import tqdm
 
 from bed_bpp_env.utils import OUTPUTDIRECTORY
+from bed_bpp_env.utils.configuration import create_output_directory
 
 logger = logging.getLogger(__name__)
+create_output_directory()  # the log file is written to the output directory
 loggingfile = OUTPUTDIRECTORY.joinpath("converter_logs.log")
 logger.addHandler(logging.FileHandler(loggingfile))
 

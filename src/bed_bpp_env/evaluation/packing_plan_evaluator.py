@@ -3,11 +3,20 @@ This module contains a packing plan evaluator class.
 """
 
 import ast
+import json
 import logging
+import platform
+import re
 import shutil
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from time import perf_counter
 from typing import Literal
 
 import pandas as pd
+from openpyxl.worksheet.worksheet import Worksheet
+from pandas.api.typing import NAType
 
 from bed_bpp_env.data_model.order import Order
 from bed_bpp_env.data_model.packing_plan import PackingPlan
@@ -23,28 +32,126 @@ EVALUATION_HEIGHT = 1000 * KPI_DEFINITION["eval_score_pal_ratio"].get("threshold
 STABILITY_Z_THRESHOLD = KPI_DEFINITION["stability"].get("threshold")
 """Indicates at which value of the z-movements in meters of any item the target counts as unstable."""
 
+START_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+"""The format of the start time of the evaluation in the file, i.e., `YYYY-MM-DD HH:MM:SS`."""
+
+FIRST_COLUMN_PADDING = 2
+"""The number of characters that are added to the width of the first column in the file for a better readability."""
+
+UNKNOWN = "unknown"
+"""The value of an information in the evaluation file that could not be determined."""
+
+VALUE_STABLE = 1
+"""The value of the stability KPI for a stable pile."""
+VALUE_UNSTABLE = 0
+"""The value of the stability KPI for an unstable pile."""
+
+
+GITHUB_REMOTE_PATTERN = re.compile(
+    r"^(?:https://github\.com/|git@github\.com:)(?P<repository>[^/]+/[^/]+?)(?:\.git)?/?$"
+)
+"""Matches the URL of a remote on GitHub, either with HTTPS or with SSH, and extracts `owner/repository`."""
+
+
+def _run_git(*arguments: str) -> str:
+    """
+    Runs Git in the folder of this module.
+
+    Args:
+        *arguments (str): The arguments of the Git command.
+
+    Returns:
+        str: The output of the command without surrounding whitespace.
+
+    Raises:
+        OSError: If Git is not installed.
+        subprocess.CalledProcessError: If the command fails, e.g., because the code is not in a Git repository.
+    """
+    result = subprocess.run(
+        ["git", "-C", str(Path(__file__).parent), *arguments], capture_output=True, text=True, check=True
+    )
+    return result.stdout.strip()
+
+
+def _fit_width_of_first_column(worksheet: Worksheet) -> None:
+    """
+    Sets the width of the first column of the worksheet so that its longest value is completely visible.
+
+    Args:
+        worksheet (Worksheet): The worksheet whose first column is adjusted.
+    """
+    longest_value = max((len(str(cell.value)) for cell in worksheet["A"] if cell.value is not None), default=0)
+    worksheet.column_dimensions["A"].width = longest_value + FIRST_COLUMN_PADDING
+
+
+def get_commit_of_evaluator() -> str:
+    """
+    Returns the hash of the commit of the repository that contains this module, i.e., the version of the code that
+    evaluates the packing plans.
+
+    Returns:
+        str: The full hash of the commit, or `"unknown"` if it cannot be determined, e.g., if Git is not installed or
+            the code is not in a Git repository.
+    """
+    try:
+        return _run_git("rev-parse", "HEAD")
+    except (OSError, subprocess.CalledProcessError):
+        logger.warning("could not determine the commit of the evaluator")
+        return UNKNOWN
+
+
+def get_github_url_of_evaluator(commit: str) -> str | None:
+    """
+    Returns the URL of this module on GitHub as it is in the given commit.
+
+    Args:
+        commit (str): The hash of the commit.
+
+    Returns:
+        str | None: The URL, or `None` if it cannot be determined, e.g., if the commit is unknown or the remote
+            `origin` is not on GitHub.
+    """
+    if commit == UNKNOWN:
+        return None
+
+    try:
+        remote_url = _run_git("remote", "get-url", "origin")
+        repository_root = Path(_run_git("rev-parse", "--show-toplevel"))
+    except (OSError, subprocess.CalledProcessError):
+        logger.warning("could not determine the remote of the evaluator")
+        return None
+
+    match = GITHUB_REMOTE_PATTERN.match(remote_url)
+    if match is None:
+        logger.warning(f"the remote {remote_url} is not on GitHub")
+        return None
+
+    path_in_repository = Path(__file__).resolve().relative_to(repository_root.resolve()).as_posix()
+    return f"https://github.com/{match.group('repository')}/blob/{commit}/{path_in_repository}"
+
 
 class PackingPlanEvaluator:
     """
-    An instance of this class evaluates a packing plan. It is designed that for a complete output file of a solver, every order is evaluated and finally, the means of the KPIs are calculated. The used evaluation criteria are defined in `kpi_definition.yaml` and the results are stored in the evaluation output folder with the name `evaluation.xlsx`.
-
-    Attributes.
-    -----------
-    _evaluation_kpis: list
-        The values of the KPIs for each order that are stored in a file.
-    _kpis: KPIs
-        tbd
-    _order: dict
-          The order for which the currently investigated packing plan was created.'
-    _order_id: str
-        The ID of the order for which the currently investigated packing plan was created.
-    _packing_plan: list
-        The packing plan that is currently investigated. It is a list of actions.
-    _target_space: Space3D
-        The target that represents the rebuilt packing plan.
+    An instance of this class evaluates a packing plan. It is designed that for a complete output file of a solver,
+    every order is evaluated and finally, the means of the KPIs are calculated. The used evaluation criteria are defined
+    in `kpi_definition.yaml` and the results are stored in the evaluation output folder with the name
+    `evaluation.xlsx`.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, evaluation_output_dir: Path = EVALOUTPUTDIR) -> None:
+        """
+        The creation of an evaluator marks the start of the evaluation.
+
+        Args:
+            evaluation_output_dir (Path): The directory that contains the file `stability.txt` with the results of the
+                Blender stability checks. Defaults to the evaluation output directory of the current run.
+        """
+        self._evaluation_output_dir = evaluation_output_dir
+        """The directory that contains the results of the Blender stability checks."""
+        self._start_time = datetime.now()
+        """The local time at which the evaluation started, i.e., at which this evaluator was created."""
+        self._start_perf_counter = perf_counter()
+        """The value of the performance counter at the start of the evaluation. It is used to measure the duration."""
         self._evaluation_kpis = []
         """The values of the KPIs for each order that are stored in a file."""
         self._order_id = ""
@@ -54,232 +161,197 @@ class PackingPlanEvaluator:
         self._packing_plan = []
         """The packing plan that is currently investigated. It is a list of actions."""
         self._kpis = KPIs()
-        """An instance of this class is responsible for the calculation of the KPIs. It is coupled with the target space."""
+        """An instance of this class is responsible for the calculation of the KPIs. It is coupled with the target
+        space."""
         self._target_space = Space3D()
         """The target that represents the rebuilt packing plan."""
 
-    def evalStability(self) -> Literal[0, 1]:
+    def eval_stability(self) -> Literal[0, 1]:
         """
-        This method evaluates the results of the Blender rigid body simulation and decides whether a packing plan prodcues a stable outcome.
+        Evaluates the results of the Blender rigid body simulation and decides whether a packing plan produces a stable
+        outcome.
 
-        It is checked whether the maximum movement of an item in z-direction is bigger than a given threshold in the stability file that is produced by the rigid body simulation.
+        It is checked whether the maximum movement of an item in z-direction is bigger than a given threshold in the
+        stability file that is produced by the rigid body simulation.
 
-        Returns.
-        --------
-        Either `1` for stable piles or `0` for unstable.
+        Returns:
+            Literal[0, 1]: Either `1` for stable piles or `0` for unstable ones.
+
+        Raises:
+            ValueError: If the stability file contains no line for the currently investigated order.
         """
-        VAL_STABLE, VAL_UNSTABLE = 1, 0
-
-        with open(EVALOUTPUTDIR.joinpath("stability.txt")) as file:
+        with open(self._evaluation_output_dir.joinpath("stability.txt")) as file:
             stability_information = file.readlines()
 
-        # the last line from the file should be the correct
+        # the last line of the order in the file is the correct one
         for line in reversed(stability_information):
             order_in_line, value = line.split(":", maxsplit=1)
 
             if order_in_line == self._order_id:
-                # found correct line
+                # found the correct line
                 value_dict = ast.literal_eval(value)
                 if value_dict.get("max_z-movements/m") > STABILITY_Z_THRESHOLD:
-                    return VAL_UNSTABLE
-                else:
-                    return VAL_STABLE
+                    return VALUE_UNSTABLE
+                return VALUE_STABLE
 
         raise ValueError("order ids do not match")
 
-    def evalSupportArea(self) -> float:
+    def eval_support_area(self) -> float:
         """
-        This method evaluates the support areas of all items in a packing plan.
+        Evaluates the support areas of all items in a packing plan.
 
         The value of this KPI is in [0, 1).
 
-        Returns.
-        --------
-        meanSupportArea: float
-            The mean of the support areas of all items in a packing plan.
+        Returns:
+            float: The mean of the support areas of all items in a packing plan.
         """
         return self._kpis.getMeanSupportArea()
 
-    def evalVolumeUtilization(self) -> float:
+    def eval_volume_utilization(self) -> float:
         """
-        This method evaluates how many times the volume of the items is needed on the target caused by the pile of a packing plan.
+        Evaluates how many times the volume of the items is needed on the target caused by the pile of a packing plan.
 
-        The value of this KPI is in [1, \infty).
+        The value of this KPI is in [1, infinity).
 
-        Returns.
-        --------
-        volUtilization: float
-            How many times the volume of the items is needed on the target caused by the pile of a packing plan.
+        Returns:
+            float: How many times the volume of the items is needed on the target caused by the pile of a packing plan.
         """
         return self._kpis.getVolumeUtilization()
 
-    def evalMaxHeightOnTarget(self) -> float:
+    def eval_max_height_on_target(self) -> float:
         """
-        This method evaluates the height of a pile. It returns the biggest height in meters.
+        Evaluates the height of a pile. It returns the biggest height in meters.
 
-        The value of this KPI is in [0, \infty).
+        The value of this KPI is in [0, infinity).
 
-        Returns.
-        --------
-        maxHeightInM: float
-            The hightest point of a pile in meter.
+        Returns:
+            float: The highest point of a pile in meters.
         """
         return self._kpis.getMaxHeightOnTarget() / 1000.0
 
-    def evalUnpalletizedOrderRatio(self) -> float:
+    def eval_unpalletized_order_ratio(self) -> float:
         """
-        This method evaluates the ratio of the number of unpalletized items with the number of items in an order. This KPI can be understand as how many percent of an order are not palletized.
+        Evaluates the ratio of the number of unpalletized items to the number of items in an order. This KPI can be
+        understood as how many percent of an order are not palletized.
 
-        Returns.
-        --------
-        unpalletizedOrderRatio: float
-            Indicates the ratio of an order that is not palletized.
+        Returns:
+            float: The ratio of an order that is not palletized.
         """
         n_items_in_order = len(self._order.item_sequence)
         n_items_unpalletized = n_items_in_order - len(self._packing_plan)
 
         return float(n_items_unpalletized / n_items_in_order)
 
-    def evalScorePalletizingHeight(self, evalheightlevel: int = EVALUATION_HEIGHT) -> float:
+    def eval_score_palletizing_height(self, eval_height_level: int = EVALUATION_HEIGHT) -> float:
         """
-        This method returns the height of the highest pile of a given packing plan, where all items that are not completely below the parameter `evalheightlevel` are removed.
+        Returns the height of the highest pile of a given packing plan, where all items that are not completely below
+        the parameter `eval_height_level` are removed.
 
-        Parameters.
-        -----------
-        evalheightlevel:int
-            The height level in millimeters.
+        Args:
+            eval_height_level (int): The height level in millimeters.
 
-        Returns.
-        --------
-        maxHeightInM: float
-            The value of the highest pile in meters.
+        Returns:
+            float: The value of the highest pile in meters.
         """
-        max_height_in_mm = self._target_space.getMaximumHeightBelowHeightLevel(evalheightlevel)
+        max_height_in_mm = self._target_space.getMaximumHeightBelowHeightLevel(eval_height_level)
         return round(max_height_in_mm / 1000.0, 3)
 
-    def evalScoreOrderPalletizingRatio(self, evalheightlevel: int = EVALUATION_HEIGHT) -> float:
+    def eval_score_order_palletizing_ratio(self, eval_height_level: int = EVALUATION_HEIGHT) -> float:
         """
-        This method calculates the ratio of number of palletized items with the number of items in an order with respect to the stability of the pile.
+        Calculates the ratio of the number of palletized items to the number of items in an order with respect to the
+        stability of the pile.
 
-        Parameters.
-        -----------
-        evalheightlevel: int
-            The height level in millimeters.
+        Args:
+            eval_height_level (int): The height level in millimeters.
 
-        Returns.
-        --------
-        palletizing_ratio_score: float
-            For stable piles this is the value of the palletizing order ratio, else it is 0.
+        Returns:
+            float: For stable piles this is the value of the palletizing order ratio, else it is 0.
         """
-        evaluation_height_level = evalheightlevel
-
-        is_stable = self.evalStability()
+        is_stable = self.eval_stability()
         n_items_in_order = len(self._order.item_sequence)
-        number_items_above_eval_height_levelon_pallet = self._target_space.getItemsAboveHeightLevel(
-            evaluation_height_level
-        )
-        number_items_on_pallet = len(self._target_space.getPlacedItems())
+        n_items_above_eval_height_level = self._target_space.getItemsAboveHeightLevel(eval_height_level)
+        n_items_on_pallet = len(self._target_space.getPlacedItems())
 
-        palletizing_ratio = (number_items_on_pallet - number_items_above_eval_height_levelon_pallet) / n_items_in_order
-        palletizing_ratio_score = is_stable * palletizing_ratio
+        palletizing_ratio = (n_items_on_pallet - n_items_above_eval_height_level) / n_items_in_order
+        return is_stable * palletizing_ratio
 
-        return palletizing_ratio_score
-
-    def evalScoreAbsoluteNStablePalletizedItems(self, evalheightlevel: int = EVALUATION_HEIGHT) -> int:
+    def eval_score_absolute_n_stable_palletized_items(self, eval_height_level: int = EVALUATION_HEIGHT) -> int:
         """
-        This method counts the total number of items that were palletized in a stable manner below the given height level.
+        Counts the total number of items that were palletized in a stable manner below the given height level.
 
         If the built pile was unstable, this method returns `0`.
 
-        Parameters.
-        -----------
-        evalheightlevel: int
-            The height level in millimeters.
+        Args:
+            eval_height_level (int): The height level in millimeters.
 
-        Returns.
-        --------
-        number_stable_palletized_items: float
-            For stable piles this is the value of the palletizing order ratio, else it is 0.
+        Returns:
+            int: For stable piles this is the number of items below the height level, else it is 0.
         """
-        is_stable = self.evalStability()
-        number_items_above_eval_height_level = self._target_space.getItemsAboveHeightLevel(evalheightlevel)
-        number_items_below_eval_height_level = (
-            len(self._target_space.getPlacedItems()) - number_items_above_eval_height_level
-        )
+        is_stable = self.eval_stability()
+        n_items_above_eval_height_level = self._target_space.getItemsAboveHeightLevel(eval_height_level)
+        n_items_below_eval_height_level = len(self._target_space.getPlacedItems()) - n_items_above_eval_height_level
 
-        number_stable_palletized_items = is_stable * number_items_below_eval_height_level
-        return number_stable_palletized_items
+        return is_stable * n_items_below_eval_height_level
 
-    def evalInterlockingRatio(self) -> float:
+    def eval_interlocking_ratio(self) -> float | NAType:
         """
-        This method evaluates the interlocking ratio of the packing plan. Items that are considered for this KPI are not directly placed at the target.
+        Evaluates the interlocking ratio of the packing plan. Items that are considered for this KPI are not directly
+        placed at the target.
 
-        Returns.
-        --------
-        interlockingRatio: float
-            The interlocking ratio of the packing plan.
+        Returns:
+            float | NAType: The interlocking ratio of the packing plan, or `pd.NA` if all items are placed directly at
+                the target.
         """
         placed_items = self._target_space.getPlacedItems()
-        interlocking_ratio_enumerator = 0
+        interlocking_ratio_numerator = 0
         interlocking_ratio_denominator = 0
 
         for item in placed_items:
-            items_below_item = item.items_below
-            number_items_below_item = len(items_below_item)
+            n_items_below_item = len(item.items_below)
 
-            if not (number_items_below_item == 0):
+            if n_items_below_item != 0:
                 # item is not directly placed on target
                 interlocking_ratio_denominator += 1
 
-                # check whether item contributes to enumerator
-                if number_items_below_item > 1:
-                    interlocking_ratio_enumerator += 1
-                elif number_items_below_item == 1:
-                    if item.orientation != placed_items[0].orientation:
-                        interlocking_ratio_enumerator += 1
+                # check whether item contributes to the numerator: it either lies on several items or on a single one
+                # with a different orientation than the first placed item
+                if n_items_below_item > 1 or item.orientation != placed_items[0].orientation:
+                    interlocking_ratio_numerator += 1
 
-        logger.debug(f"r_interl = {interlocking_ratio_enumerator} / {interlocking_ratio_denominator}")
+        logger.debug(f"r_interl = {interlocking_ratio_numerator} / {interlocking_ratio_denominator}")
 
-        interlocking_ratio = (
-            pd.NA
-            if interlocking_ratio_denominator == 0
-            else float(interlocking_ratio_enumerator / interlocking_ratio_denominator)
-        )
-        return interlocking_ratio
+        if interlocking_ratio_denominator == 0:
+            return pd.NA
+        return float(interlocking_ratio_numerator / interlocking_ratio_denominator)
 
     def evaluate(self, packing_plan: PackingPlan, order: Order) -> dict:
         """
-        This method evaluates the packing plan for a given order.
+        Evaluates the packing plan for a given order.
 
-        Parameters.
-        -----------
-        order_id: str
-            The id of the order which packing plan is evaluated.
-        order: dict
-            The order of the packing plan.
-        packingplan: list
-            The result of an algorithm for an order.
+        Args:
+            packing_plan (PackingPlan): The result of an algorithm for the order.
+            order (Order): The order for which the packing plan was created.
 
-        Returns.
-        --------
-        KPIs: dict
-            The values of the KPIs of the currently investigated packing plan.
+        Returns:
+            dict: The values of the KPIs of the currently investigated packing plan.
 
-        Examples.
-        ---------
-        >>> KPIs
-        {
-            'order_id': '00100001',
-            'kpi_1': 0.0,
-            'kpi_2': 1.277017760536967,
-            'kpi_3': 3.97,
-            'kpi_4': 0.8335259392910519,
-            'kpi_5': 1,
-            'kpi_6': 1,
-            'eval_score_pal_ratio': 0.7272727272727273,
-            'eval_score_height': 1.849,
-            'eval_score_absolute_n_stable_pal_items': 32
-        }
+        Raises:
+            ValueError: If the target of the order is unknown.
+
+        Examples:
+            >>> evaluator.evaluate(packing_plan, order)
+            {
+                'order_id': '00100001',
+                'kpi_1': 0.0,
+                'kpi_2': 1.277017760536967,
+                'kpi_3': 3.97,
+                'kpi_4': 0.8335259392910519,
+                'kpi_5': 1,
+                'kpi_6': 1,
+                'eval_score_pal_ratio': 0.7272727272727273,
+                'eval_score_height': 1.849,
+                'eval_score_absolute_n_stable_pal_items': 32
+            }
         """
         order_id = packing_plan.id
         self._order_id = order_id
@@ -317,40 +389,93 @@ class PackingPlanEvaluator:
                     kpis_dict[kpi_def_dict.get("name")] = kpi_method()
                 else:
                     kpis_dict[f"kpi_{kpi_def_dict.get('num')}"] = kpi_method()
-            except Exception as e:
+            except Exception:
                 msg = "method missing"
                 logger.warning(msg)
-                logger.exception(e)
+                logger.exception(f"the KPI method {kpi_def_dict.get('method')} failed")
                 kpis_dict[f"kpi_{kpi_def_dict.get('num')}"] = msg
 
         self._evaluation_kpis.append(kpis_dict)
         return kpis_dict
 
-    def writeToFile(self, totalamountitems: int = 1) -> None:
-        """Writes the stored values of the KPIs to a file with name `"evaluation.xlsx"`."""
+    def add_evaluation_kpis(self, kpis: dict) -> None:
+        """
+        Adds the KPIs of a packing plan that was evaluated elsewhere, e.g., by an evaluator in another process, so that
+        they are written to the file.
+
+        Args:
+            kpis (dict): The values of the KPIs as returned by `evaluate`.
+        """
+        self._evaluation_kpis.append(kpis)
+
+    def write_to_file(
+        self,
+        total_amount_items: int = 1,
+        blender_version: str = UNKNOWN,
+        script_name: str = UNKNOWN,
+        arguments: dict | None = None,
+    ) -> None:
+        """
+        Writes the stored values of the KPIs to a file with the name `evaluation.xlsx`. The sheet `info` of the file
+        contains the platform, the Blender version, the commit of the evaluator, the script that was run, its
+        arguments, the start time and the duration of the evaluation. The commit is a link to the file of the evaluator
+        at this commit on GitHub.
+
+        Args:
+            total_amount_items (int): The total number of items in all orders. It is used to calculate the rating of the
+                algorithm.
+            blender_version (str): The version of Blender that ran the stability checks, e.g., "Blender 4.5.4 LTS".
+            script_name (str): The name of the script that ran the evaluation, e.g.,
+                "script_evaluate_packing_plan_parallel.py".
+            arguments (dict | None): The arguments the script was run with. They are stored as JSON with an indentation
+                of 2, values that are not serializable, e.g., paths, are stored as strings. If `None`, no arguments are
+                stored.
+        """
         df_orderwise_evaluation = pd.DataFrame(data=self._evaluation_kpis)
 
         # get the column names in the dataframe
         stability_col_name = f"kpi_{KPI_DEFINITION['stability'].get('num')}"
 
         # calculate overview KPIs
+        stability_ratios = df_orderwise_evaluation[stability_col_name].value_counts(normalize=True)
+        n_stable_items = df_orderwise_evaluation["eval_score_absolute_n_stable_pal_items"].sum()
         overview_dict = {
-            "stable": df_orderwise_evaluation[stability_col_name].value_counts(normalize=True).get(1),
-            "unstable": df_orderwise_evaluation[stability_col_name].value_counts(normalize=True).get(0),
+            "stable": stability_ratios.get(VALUE_STABLE),
+            "unstable": stability_ratios.get(VALUE_UNSTABLE),
             "avg_eval_score_pal_ratio": df_orderwise_evaluation["eval_score_pal_ratio"].mean(),
             "avg_target_height/m": df_orderwise_evaluation["eval_score_height"].mean(),
-            "n_stable_palletized_items": df_orderwise_evaluation["eval_score_absolute_n_stable_pal_items"].sum(),
-            "rating_algorithm": df_orderwise_evaluation["eval_score_absolute_n_stable_pal_items"].sum()
-            / totalamountitems,
+            "n_stable_palletized_items": n_stable_items,
+            "rating_algorithm": n_stable_items / total_amount_items,
         }
         logger.info(f"SCORE OF ALGORITHM = {round(overview_dict['rating_algorithm'], 6)}")
         overview_df = pd.DataFrame.from_dict(overview_dict, orient="index")
 
-        kpi_definition_file = FILE_KPI_DEFINITION
-        if not EVALOUTPUTDIR.exists():
-            EVALOUTPUTDIR.mkdir(exist_ok=True)
-        shutil.copy(kpi_definition_file, EVALOUTPUTDIR.joinpath(kpi_definition_file.name))
+        commit = get_commit_of_evaluator()
+        info_dict = {
+            "platform": platform.platform(),
+            "blender_version": blender_version,
+            "evaluator_commit": commit,
+            "evaluator_script": script_name,
+            "arguments": json.dumps(arguments or {}, indent=2, default=str),
+            "evaluation_start": self._start_time.strftime(START_TIME_FORMAT),
+            "evaluation_duration/s": round(perf_counter() - self._start_perf_counter, 3),
+        }
+        info_df = pd.DataFrame.from_dict(info_dict, orient="index")
+
+        EVALOUTPUTDIR.mkdir(exist_ok=True)
+        shutil.copy(FILE_KPI_DEFINITION, EVALOUTPUTDIR.joinpath(FILE_KPI_DEFINITION.name))
 
         with pd.ExcelWriter(EVALOUTPUTDIR.joinpath("evaluation.xlsx"), mode="w") as writer:
             overview_df.to_excel(writer, sheet_name="overview", index=True)
             df_orderwise_evaluation.to_excel(writer, sheet_name="orderwise", index=False)
+            info_df.to_excel(writer, sheet_name="info", index=True, header=False)
+
+            for worksheet in writer.sheets.values():
+                _fit_width_of_first_column(worksheet)
+
+            commit_url = get_github_url_of_evaluator(commit)
+            if commit_url is not None:
+                # the values are in the second column, the rows start with 1
+                commit_cell = writer.sheets["info"].cell(row=list(info_dict).index("evaluator_commit") + 1, column=2)
+                commit_cell.hyperlink = commit_url
+                commit_cell.style = "Hyperlink"

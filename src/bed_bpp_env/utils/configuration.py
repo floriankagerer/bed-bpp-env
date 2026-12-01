@@ -1,5 +1,7 @@
 """
-This module loads the configurations as given in `bed-bpp_env.conf` (`ENTIRECONFIG`), creates an output folder where all simulation results are stored (`OUTPUTDIR`), and defines the configuration of the `logging` module. In order to make the simulations reproducable, the loaded configuration file is copied to the generated output folder.
+This module loads the configurations as given in `bed-bpp_env.conf` (`ENTIRECONFIG`), defines the output folder where all simulation results are stored (`OUTPUTDIR`), and defines the path of the log file. In order to make the simulations reproducable, the loaded configuration file is copied to the output folder.
+
+Note that importing this module does not create the output folder. It is created by `create_output_directory`, which is called when the arguments of a script are parsed, i.e., only for runs of a script.
 
 Note.
 -----
@@ -29,7 +31,7 @@ configFile = Path.joinpath(dirConfigFile, FILENAME_CONFIGURATION)
 dirOutput = dirFile.parents[2].resolve()  # go three levels up
 dirOutput = Path.joinpath(dirOutput, f"output/{datetime.datetime.now().strftime('%Y-%m-%d')}")
 OUTPUTDIR = Path.joinpath(dirOutput, currentOutputfname)
-OUTPUTDIR.mkdir(parents=True, exist_ok=True)
+"""The output folder. It is not created before `create_output_directory` is called."""
 
 # configure the logging module
 LOGGING_FILE = Path.joinpath(OUTPUTDIR, fnameLogging)
@@ -39,11 +41,31 @@ ENTIRECONFIG = configparser.ConfigParser()
 __logger.info(f"loaded the configuration from {configFile}")
 ENTIRECONFIG.read(configFile)
 
-
-# copy the used configuration file
-shutil.copy(configFile, OUTPUTDIR)
-__logger.info(f"copied the configuration to {OUTPUTDIR}")
 USEDCONFIGURATIONFILE = Path.joinpath(OUTPUTDIR, FILENAME_CONFIGURATION)
+"""The copy of the configuration file in the output folder."""
+
+
+def create_output_directory() -> None:
+    """Creates the output folder and copies the configuration file into it. Calling it again has no further effect."""
+    if USEDCONFIGURATIONFILE.exists():
+        return
+
+    OUTPUTDIR.mkdir(parents=True, exist_ok=True)
+    shutil.copy(configFile, OUTPUTDIR)
+    __logger.info(f"copied the configuration to {OUTPUTDIR}")
+
+
+def read_used_configuration() -> configparser.ConfigParser:
+    """
+    Reads the configuration of the current run, i.e., the copy in the output folder, which may be updated by the parsed
+    arguments. If the output folder was not created, the original configuration file is read.
+
+    Returns:
+        configparser.ConfigParser: The configuration of the current run.
+    """
+    used_configuration = configparser.ConfigParser()
+    used_configuration.read(USEDCONFIGURATIONFILE if USEDCONFIGURATIONFILE.exists() else configFile)
+    return used_configuration
 
 
 def copy_configuration_file_to_output_directory(output_dir: Path) -> Path:

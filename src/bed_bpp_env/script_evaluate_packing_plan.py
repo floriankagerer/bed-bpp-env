@@ -88,7 +88,7 @@ if __name__ == "__main__":
 
     import bed_bpp_env.utils as utils
     from bed_bpp_env.evaluation import EVALOUTPUTDIR
-    from bed_bpp_env.evaluation.blender.configuration import retrieve_blender_path
+    from bed_bpp_env.evaluation.blender.configuration import retrieve_blender_path, retrieve_blender_version
     from bed_bpp_env.evaluation.blender.stability_check import run_blender_stability_check_in_subprocess
     from bed_bpp_env.evaluation.packing_plan_evaluator import PackingPlanEvaluator
     from bed_bpp_env.io_utils import load_packing_plan_sequence
@@ -174,4 +174,9 @@ if __name__ == "__main__":
         packing_plan_evaluator.evaluate(packing_plan, order)
         logger.info(f"complete evaluation of order/packing plan took {round(perf_counter() - start_time, 3)} seconds")
 
-    packing_plan_evaluator.writeToFile(number_of_items_in_order_sequence)
+    packing_plan_evaluator.write_to_file(
+        number_of_items_in_order_sequence,
+        blender_version=retrieve_blender_version(blender_path),
+        script_name=Path(__file__).name,
+        arguments=args,
+    )

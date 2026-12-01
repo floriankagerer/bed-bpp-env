@@ -7,16 +7,30 @@ needed.
 """
 
 import dataclasses
+import platform
+import re
+import subprocess
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
 import pytest
+from openpyxl import load_workbook
 
 import bed_bpp_env.evaluation.packing_plan_evaluator as evaluator_module
 from bed_bpp_env.data_model.order import Order
 from bed_bpp_env.data_model.packing_plan import PackingPlan
 from bed_bpp_env.evaluation import EVALOUTPUTDIR
-from bed_bpp_env.evaluation.packing_plan_evaluator import STABILITY_Z_THRESHOLD, PackingPlanEvaluator
+from bed_bpp_env.evaluation.packing_plan_evaluator import (
+    FIRST_COLUMN_PADDING,
+    STABILITY_Z_THRESHOLD,
+    START_TIME_FORMAT,
+    UNKNOWN,
+    PackingPlanEvaluator,
+    get_commit_of_evaluator,
+    get_github_url_of_evaluator,
+)
 from bed_bpp_env.io_utils import load_order_sequence, load_packing_plan_sequence
 from bed_bpp_env.utils import getPathToExampleData
 
@@ -90,6 +104,9 @@ KPI_KEYS_THAT_DEPEND_ON_STABILITY = ("kpi_6", "eval_score_pal_ratio", "eval_scor
 
 NUMBER_OF_ITEMS_IN_ORDERS = 200
 """The total number of items in all orders of `5_bed-bpp.json`."""
+
+GIT_ERRORS = [FileNotFoundError("git"), subprocess.CalledProcessError(128, "git")]
+GIT_ERROR_IDS = ["no git", "no repository"]
 
 
 def _write_stability_file(directory: Path, z_movements: dict[str, float]) -> None:
@@ -334,7 +351,7 @@ def test_write_to_file(
 
     assert (output_dir / "kpi_definition.yaml").is_file()
     sheets = pd.read_excel(output_dir / "evaluation.xlsx", sheet_name=None, dtype={"order_id": str})
-    assert list(sheets) == ["overview", "orderwise"]
+    assert list(sheets) == ["overview", "orderwise", "info"]
 
     orderwise = sheets["orderwise"]
     assert list(orderwise["order_id"]) == list(EXPECTED_KPIS)
@@ -379,3 +396,232 @@ def test_write_to_file_with_unstable_orders(
     assert overview["unstable"] == pytest.approx(2 / 5)
     assert overview["n_stable_palletized_items"] == stable_items
     assert overview["rating_algorithm"] == pytest.approx(stable_items / NUMBER_OF_ITEMS_IN_ORDERS)
+
+
+def test_write_to_file_writes_info_sheet(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stable_evaluator: PackingPlanEvaluator,
+    orders: dict[str, Order],
+    packing_plans: dict[str, PackingPlan],
+) -> None:
+    """Tests whether the sheet `info` contains the platform, the Blender version and the commit of the evaluator."""
+    output_dir = tmp_path / "output"
+    monkeypatch.setattr(evaluator_module, "EVALOUTPUTDIR", output_dir)
+    monkeypatch.setattr(evaluator_module, "get_commit_of_evaluator", lambda: "abc1234")
+    monkeypatch.setattr(evaluator_module, "get_github_url_of_evaluator", lambda commit: f"https://example.com/{commit}")
+    evaluate_all(stable_evaluator, orders, packing_plans)
+
+    stable_evaluator.write_to_file(
+        NUMBER_OF_ITEMS_IN_ORDERS,
+        blender_version="Blender 4.5.4 LTS",
+        script_name="script_evaluate_packing_plan.py",
+        arguments={"data": Path("example_data/5_bed-bpp.json"), "workers": 4, "background": True},
+    )
+
+    info = pd.read_excel(output_dir / "evaluation.xlsx", sheet_name="info", header=None, index_col=0)[1].to_dict()
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", info.pop("evaluation_start"))
+    assert info.pop("evaluation_duration/s") >= 0
+    assert info == {
+        "platform": platform.platform(),
+        "blender_version": "Blender 4.5.4 LTS",
+        "evaluator_commit": "abc1234",
+        "evaluator_script": "script_evaluate_packing_plan.py",
+        "arguments": '{\n  "data": "example_data/5_bed-bpp.json",\n  "workers": 4,\n  "background": true\n}',
+    }
+
+    # the commit is a link
+    commit_cell = load_workbook(output_dir / "evaluation.xlsx")["info"]["B3"]
+    assert commit_cell.value == "abc1234"
+    assert commit_cell.hyperlink.target == "https://example.com/abc1234"
+
+
+def test_write_to_file_marks_unknown_run_information(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stable_evaluator: PackingPlanEvaluator,
+    orders: dict[str, Order],
+    packing_plans: dict[str, PackingPlan],
+) -> None:
+    """Tests whether the Blender version and script are `"unknown"` and the arguments empty if they are not given."""
+    output_dir = tmp_path / "output"
+    monkeypatch.setattr(evaluator_module, "EVALOUTPUTDIR", output_dir)
+    evaluate_all(stable_evaluator, orders, packing_plans)
+
+    stable_evaluator.write_to_file(NUMBER_OF_ITEMS_IN_ORDERS)
+
+    info = pd.read_excel(output_dir / "evaluation.xlsx", sheet_name="info", header=None, index_col=0)[1].to_dict()
+    assert info["blender_version"] == UNKNOWN
+    assert info["evaluator_script"] == UNKNOWN
+    assert info["arguments"] == "{}"
+
+
+def test_write_to_file_without_link_if_url_is_unknown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stable_evaluator: PackingPlanEvaluator,
+    orders: dict[str, Order],
+    packing_plans: dict[str, PackingPlan],
+) -> None:
+    """Tests whether the commit is written without a link if its URL cannot be determined."""
+    output_dir = tmp_path / "output"
+    monkeypatch.setattr(evaluator_module, "EVALOUTPUTDIR", output_dir)
+    monkeypatch.setattr(evaluator_module, "get_commit_of_evaluator", lambda: "abc1234")
+    monkeypatch.setattr(evaluator_module, "get_github_url_of_evaluator", lambda commit: None)
+    evaluate_all(stable_evaluator, orders, packing_plans)
+
+    stable_evaluator.write_to_file(NUMBER_OF_ITEMS_IN_ORDERS)
+
+    commit_cell = load_workbook(output_dir / "evaluation.xlsx")["info"]["B3"]
+    assert commit_cell.value == "abc1234"
+    assert commit_cell.hyperlink is None
+
+
+def test_get_commit_of_evaluator() -> None:
+    """Tests whether the full hash of the current commit of the repository is returned."""
+    expected = subprocess.run(
+        ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True, cwd=Path(__file__).parent
+    ).stdout.strip()
+
+    assert get_commit_of_evaluator() == expected
+    assert len(expected) == 40
+
+
+@pytest.mark.parametrize("error", GIT_ERRORS, ids=GIT_ERROR_IDS)
+def test_get_commit_of_evaluator_if_it_cannot_be_determined(error: Exception, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests whether `"unknown"` is returned if Git is missing or the code is not in a repository."""
+
+    def raise_error(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(evaluator_module.subprocess, "run", raise_error)
+
+    assert get_commit_of_evaluator() == UNKNOWN
+
+
+def fake_git(remote_url: str) -> Callable[..., str]:
+    """
+    Returns a replacement of the function that runs Git. The remote is `remote_url` and the repository root is the root
+    of this repository.
+    """
+    repository_root = str(Path(evaluator_module.__file__).parents[3])
+
+    def run_git(*arguments: str) -> str:
+        if arguments == ("remote", "get-url", "origin"):
+            return remote_url
+        if arguments == ("rev-parse", "--show-toplevel"):
+            return repository_root
+        raise AssertionError(f"unexpected git command {arguments}")
+
+    return run_git
+
+
+@pytest.mark.parametrize(
+    "remote_url",
+    [
+        "https://github.com/owner/repo.git",
+        "https://github.com/owner/repo",
+        "git@github.com:owner/repo.git",
+        "git@github.com:owner/repo",
+    ],
+)
+def test_get_github_url_of_evaluator(remote_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests whether the URL of the evaluator file at the commit is built from the HTTPS or the SSH remote."""
+    monkeypatch.setattr(evaluator_module, "_run_git", fake_git(remote_url))
+
+    assert get_github_url_of_evaluator("abc1234") == (
+        "https://github.com/owner/repo/blob/abc1234/src/bed_bpp_env/evaluation/packing_plan_evaluator.py"
+    )
+
+
+def test_get_github_url_of_evaluator_for_other_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests whether there is no URL if the remote is not on GitHub."""
+    monkeypatch.setattr(evaluator_module, "_run_git", fake_git("https://gitlab.com/owner/repo.git"))
+
+    assert get_github_url_of_evaluator("abc1234") is None
+
+
+def test_get_github_url_of_evaluator_for_unknown_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests whether there is no URL if the commit is unknown."""
+    monkeypatch.setattr(evaluator_module, "_run_git", fake_git("https://github.com/owner/repo.git"))
+
+    assert get_github_url_of_evaluator(UNKNOWN) is None
+
+
+@pytest.mark.parametrize("error", GIT_ERRORS, ids=GIT_ERROR_IDS)
+def test_get_github_url_of_evaluator_if_it_cannot_be_determined(
+    error: Exception, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tests whether there is no URL if Git is missing or the code is not in a repository."""
+
+    def raise_error(*args: str) -> None:
+        raise error
+
+    monkeypatch.setattr(evaluator_module, "_run_git", raise_error)
+
+    assert get_github_url_of_evaluator("abc1234") is None
+
+
+def test_write_to_file_writes_the_start_of_the_evaluation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    orders: dict[str, Order],
+    packing_plans: dict[str, PackingPlan],
+) -> None:
+    """Tests whether the start time is the time at which the evaluator was created, not the time of writing."""
+    output_dir = tmp_path / "output"
+    monkeypatch.setattr(evaluator_module, "EVALOUTPUTDIR", output_dir)
+    _write_stability_file(tmp_path, dict.fromkeys(orders, STABLE_Z_MOVEMENT))
+    before = datetime.now().replace(microsecond=0)
+    evaluator = PackingPlanEvaluator(tmp_path)
+    after = datetime.now()
+    evaluate_all(evaluator, orders, packing_plans)
+
+    evaluator.write_to_file(NUMBER_OF_ITEMS_IN_ORDERS)
+
+    info = pd.read_excel(output_dir / "evaluation.xlsx", sheet_name="info", header=None, index_col=0)[1].to_dict()
+    start_time = datetime.strptime(info["evaluation_start"], START_TIME_FORMAT)
+    assert before <= start_time <= after
+
+
+def test_write_to_file_writes_the_duration_of_the_evaluation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    orders: dict[str, Order],
+    packing_plans: dict[str, PackingPlan],
+) -> None:
+    """Tests whether the duration is the time from the creation of the evaluator until writing, in seconds."""
+    output_dir = tmp_path / "output"
+    monkeypatch.setattr(evaluator_module, "EVALOUTPUTDIR", output_dir)
+    performance_counter_values = iter([100.0, 102.45678])
+    monkeypatch.setattr(evaluator_module, "perf_counter", lambda: next(performance_counter_values))
+    _write_stability_file(tmp_path, dict.fromkeys(orders, STABLE_Z_MOVEMENT))
+    evaluator = PackingPlanEvaluator(tmp_path)
+    evaluate_all(evaluator, orders, packing_plans)
+
+    evaluator.write_to_file(NUMBER_OF_ITEMS_IN_ORDERS)
+
+    info = pd.read_excel(output_dir / "evaluation.xlsx", sheet_name="info", header=None, index_col=0)[1].to_dict()
+    assert info["evaluation_duration/s"] == pytest.approx(2.457)
+
+
+def test_write_to_file_fits_the_width_of_the_first_column(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stable_evaluator: PackingPlanEvaluator,
+    orders: dict[str, Order],
+    packing_plans: dict[str, PackingPlan],
+) -> None:
+    """Tests whether the first column of every sheet is wide enough for its longest value."""
+    output_dir = tmp_path / "output"
+    monkeypatch.setattr(evaluator_module, "EVALOUTPUTDIR", output_dir)
+    evaluate_all(stable_evaluator, orders, packing_plans)
+
+    stable_evaluator.write_to_file(NUMBER_OF_ITEMS_IN_ORDERS)
+
+    workbook = load_workbook(output_dir / "evaluation.xlsx")
+    for worksheet in workbook:
+        longest_value = max(len(str(cell.value)) for cell in worksheet["A"] if cell.value is not None)
+        assert worksheet.column_dimensions["A"].width == longest_value + FIRST_COLUMN_PADDING, worksheet.title
+    # the widest value of the sheet `info` is the name `evaluation_duration/s`
+    assert workbook["info"].column_dimensions["A"].width == len("evaluation_duration/s") + FIRST_COLUMN_PADDING

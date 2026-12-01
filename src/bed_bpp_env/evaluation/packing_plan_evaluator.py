@@ -3,12 +3,19 @@ This module contains a packing plan evaluator class.
 """
 
 import ast
+import json
 import logging
+import platform
+import re
 import shutil
+import subprocess
+from datetime import datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Literal
 
 import pandas as pd
+from openpyxl.worksheet.worksheet import Worksheet
 from pandas.api.typing import NAType
 
 from bed_bpp_env.data_model.order import Order
@@ -25,10 +32,102 @@ EVALUATION_HEIGHT = 1000 * KPI_DEFINITION["eval_score_pal_ratio"].get("threshold
 STABILITY_Z_THRESHOLD = KPI_DEFINITION["stability"].get("threshold")
 """Indicates at which value of the z-movements in meters of any item the target counts as unstable."""
 
+START_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+"""The format of the start time of the evaluation in the file, i.e., `YYYY-MM-DD HH:MM:SS`."""
+
+FIRST_COLUMN_PADDING = 2
+"""The number of characters that are added to the width of the first column in the file for a better readability."""
+
+UNKNOWN = "unknown"
+"""The value of an information in the evaluation file that could not be determined."""
+
 VALUE_STABLE = 1
 """The value of the stability KPI for a stable pile."""
 VALUE_UNSTABLE = 0
 """The value of the stability KPI for an unstable pile."""
+
+
+GITHUB_REMOTE_PATTERN = re.compile(
+    r"^(?:https://github\.com/|git@github\.com:)(?P<repository>[^/]+/[^/]+?)(?:\.git)?/?$"
+)
+"""Matches the URL of a remote on GitHub, either with HTTPS or with SSH, and extracts `owner/repository`."""
+
+
+def _run_git(*arguments: str) -> str:
+    """
+    Runs Git in the folder of this module.
+
+    Args:
+        *arguments (str): The arguments of the Git command.
+
+    Returns:
+        str: The output of the command without surrounding whitespace.
+
+    Raises:
+        OSError: If Git is not installed.
+        subprocess.CalledProcessError: If the command fails, e.g., because the code is not in a Git repository.
+    """
+    result = subprocess.run(
+        ["git", "-C", str(Path(__file__).parent), *arguments], capture_output=True, text=True, check=True
+    )
+    return result.stdout.strip()
+
+
+def _fit_width_of_first_column(worksheet: Worksheet) -> None:
+    """
+    Sets the width of the first column of the worksheet so that its longest value is completely visible.
+
+    Args:
+        worksheet (Worksheet): The worksheet whose first column is adjusted.
+    """
+    longest_value = max((len(str(cell.value)) for cell in worksheet["A"] if cell.value is not None), default=0)
+    worksheet.column_dimensions["A"].width = longest_value + FIRST_COLUMN_PADDING
+
+
+def get_commit_of_evaluator() -> str:
+    """
+    Returns the hash of the commit of the repository that contains this module, i.e., the version of the code that
+    evaluates the packing plans.
+
+    Returns:
+        str: The full hash of the commit, or `"unknown"` if it cannot be determined, e.g., if Git is not installed or
+            the code is not in a Git repository.
+    """
+    try:
+        return _run_git("rev-parse", "HEAD")
+    except (OSError, subprocess.CalledProcessError):
+        logger.warning("could not determine the commit of the evaluator")
+        return UNKNOWN
+
+
+def get_github_url_of_evaluator(commit: str) -> str | None:
+    """
+    Returns the URL of this module on GitHub as it is in the given commit.
+
+    Args:
+        commit (str): The hash of the commit.
+
+    Returns:
+        str | None: The URL, or `None` if it cannot be determined, e.g., if the commit is unknown or the remote
+            `origin` is not on GitHub.
+    """
+    if commit == UNKNOWN:
+        return None
+
+    try:
+        remote_url = _run_git("remote", "get-url", "origin")
+        repository_root = Path(_run_git("rev-parse", "--show-toplevel"))
+    except (OSError, subprocess.CalledProcessError):
+        logger.warning("could not determine the remote of the evaluator")
+        return None
+
+    match = GITHUB_REMOTE_PATTERN.match(remote_url)
+    if match is None:
+        logger.warning(f"the remote {remote_url} is not on GitHub")
+        return None
+
+    path_in_repository = Path(__file__).resolve().relative_to(repository_root.resolve()).as_posix()
+    return f"https://github.com/{match.group('repository')}/blob/{commit}/{path_in_repository}"
 
 
 class PackingPlanEvaluator:
@@ -41,12 +140,18 @@ class PackingPlanEvaluator:
 
     def __init__(self, evaluation_output_dir: Path = EVALOUTPUTDIR) -> None:
         """
+        The creation of an evaluator marks the start of the evaluation.
+
         Args:
             evaluation_output_dir (Path): The directory that contains the file `stability.txt` with the results of the
                 Blender stability checks. Defaults to the evaluation output directory of the current run.
         """
         self._evaluation_output_dir = evaluation_output_dir
         """The directory that contains the results of the Blender stability checks."""
+        self._start_time = datetime.now()
+        """The local time at which the evaluation started, i.e., at which this evaluator was created."""
+        self._start_perf_counter = perf_counter()
+        """The value of the performance counter at the start of the evaluation. It is used to measure the duration."""
         self._evaluation_kpis = []
         """The values of the KPIs for each order that are stored in a file."""
         self._order_id = ""
@@ -303,13 +408,28 @@ class PackingPlanEvaluator:
         """
         self._evaluation_kpis.append(kpis)
 
-    def write_to_file(self, total_amount_items: int = 1) -> None:
+    def write_to_file(
+        self,
+        total_amount_items: int = 1,
+        blender_version: str = UNKNOWN,
+        script_name: str = UNKNOWN,
+        arguments: dict | None = None,
+    ) -> None:
         """
-        Writes the stored values of the KPIs to a file with the name `evaluation.xlsx`.
+        Writes the stored values of the KPIs to a file with the name `evaluation.xlsx`. The sheet `info` of the file
+        contains the platform, the Blender version, the commit of the evaluator, the script that was run, its
+        arguments, the start time and the duration of the evaluation. The commit is a link to the file of the evaluator
+        at this commit on GitHub.
 
         Args:
             total_amount_items (int): The total number of items in all orders. It is used to calculate the rating of the
                 algorithm.
+            blender_version (str): The version of Blender that ran the stability checks, e.g., "Blender 4.5.4 LTS".
+            script_name (str): The name of the script that ran the evaluation, e.g.,
+                "script_evaluate_packing_plan_parallel.py".
+            arguments (dict | None): The arguments the script was run with. They are stored as JSON with an indentation
+                of 2, values that are not serializable, e.g., paths, are stored as strings. If `None`, no arguments are
+                stored.
         """
         df_orderwise_evaluation = pd.DataFrame(data=self._evaluation_kpis)
 
@@ -330,9 +450,32 @@ class PackingPlanEvaluator:
         logger.info(f"SCORE OF ALGORITHM = {round(overview_dict['rating_algorithm'], 6)}")
         overview_df = pd.DataFrame.from_dict(overview_dict, orient="index")
 
+        commit = get_commit_of_evaluator()
+        info_dict = {
+            "platform": platform.platform(),
+            "blender_version": blender_version,
+            "evaluator_commit": commit,
+            "evaluator_script": script_name,
+            "arguments": json.dumps(arguments or {}, indent=2, default=str),
+            "evaluation_start": self._start_time.strftime(START_TIME_FORMAT),
+            "evaluation_duration/s": round(perf_counter() - self._start_perf_counter, 3),
+        }
+        info_df = pd.DataFrame.from_dict(info_dict, orient="index")
+
         EVALOUTPUTDIR.mkdir(exist_ok=True)
         shutil.copy(FILE_KPI_DEFINITION, EVALOUTPUTDIR.joinpath(FILE_KPI_DEFINITION.name))
 
         with pd.ExcelWriter(EVALOUTPUTDIR.joinpath("evaluation.xlsx"), mode="w") as writer:
             overview_df.to_excel(writer, sheet_name="overview", index=True)
             df_orderwise_evaluation.to_excel(writer, sheet_name="orderwise", index=False)
+            info_df.to_excel(writer, sheet_name="info", index=True, header=False)
+
+            for worksheet in writer.sheets.values():
+                _fit_width_of_first_column(worksheet)
+
+            commit_url = get_github_url_of_evaluator(commit)
+            if commit_url is not None:
+                # the values are in the second column, the rows start with 1
+                commit_cell = writer.sheets["info"].cell(row=list(info_dict).index("evaluator_commit") + 1, column=2)
+                commit_cell.hyperlink = commit_url
+                commit_cell.style = "Hyperlink"

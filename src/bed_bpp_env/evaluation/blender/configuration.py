@@ -1,6 +1,7 @@
 """Responsible for the configuration of Blender in this package."""
 
 import logging
+import subprocess
 from pathlib import Path
 from platform import platform
 from typing import Optional
@@ -59,3 +60,17 @@ def retrieve_blender_path(evaluation_configuration: dict) -> Path:
             raise FileNotFoundError(f"Could not find Blender as configured: '{configured_blender_path}'")
 
     return blender_path
+
+
+def retrieve_blender_version(blender_path: Path) -> str:
+    """
+    Asks Blender for its version.
+
+    Args:
+        blender_path (Path): The path to the Blender executable.
+
+    Returns:
+        str: The name of the version as Blender reports it, e.g., "Blender 4.5.4 LTS".
+    """
+    result = subprocess.run([blender_path, "--version"], capture_output=True, text=True, check=True)
+    return result.stdout.splitlines()[0].strip()

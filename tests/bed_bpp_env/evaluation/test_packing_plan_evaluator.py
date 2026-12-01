@@ -218,7 +218,7 @@ def test_eval_stability_threshold(
     evaluator = PackingPlanEvaluator(tmp_path)
     evaluator.evaluate(packing_plans[order_id], orders[order_id])
 
-    assert evaluator.evalStability() == expected_stability
+    assert evaluator.eval_stability() == expected_stability
 
 
 def test_eval_stability_raises_for_order_without_stability_check(
@@ -230,7 +230,7 @@ def test_eval_stability_raises_for_order_without_stability_check(
     evaluator.evaluate(packing_plans["00100408"], orders["00100408"])
 
     with pytest.raises(ValueError, match="order ids do not match"):
-        evaluator.evalStability()
+        evaluator.eval_stability()
 
 
 def test_evaluate_marks_kpis_that_cannot_be_calculated(
@@ -310,7 +310,7 @@ def test_add_evaluation_kpis(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     evaluator = PackingPlanEvaluator(tmp_path)
 
     evaluator.add_evaluation_kpis(kpis)
-    evaluator.writeToFile()
+    evaluator.write_to_file()
 
     orderwise = pd.read_excel(tmp_path / "output" / "evaluation.xlsx", sheet_name="orderwise", dtype={"order_id": str})
     records = orderwise.to_dict(orient="records")
@@ -330,7 +330,7 @@ def test_write_to_file(
     monkeypatch.setattr(evaluator_module, "EVALOUTPUTDIR", output_dir)
     evaluate_all(stable_evaluator, orders, packing_plans)
 
-    stable_evaluator.writeToFile(NUMBER_OF_ITEMS_IN_ORDERS)
+    stable_evaluator.write_to_file(NUMBER_OF_ITEMS_IN_ORDERS)
 
     assert (output_dir / "kpi_definition.yaml").is_file()
     sheets = pd.read_excel(output_dir / "evaluation.xlsx", sheet_name=None, dtype={"order_id": str})
@@ -371,7 +371,7 @@ def test_write_to_file_with_unstable_orders(
     evaluator = PackingPlanEvaluator(tmp_path)
     evaluate_all(evaluator, orders, packing_plans)
 
-    evaluator.writeToFile(NUMBER_OF_ITEMS_IN_ORDERS)
+    evaluator.write_to_file(NUMBER_OF_ITEMS_IN_ORDERS)
 
     overview = pd.read_excel(output_dir / "evaluation.xlsx", sheet_name="overview").set_index("Unnamed: 0")[0].to_dict()
     stable_items = 22 + 25 + 19

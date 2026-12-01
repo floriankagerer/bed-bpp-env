@@ -260,7 +260,7 @@ if __name__ == "__main__":
         if packing_plan.id in kpis_of_packing_plans:
             packing_plan_evaluator.add_evaluation_kpis(kpis_of_packing_plans[packing_plan.id])
 
-    packing_plan_evaluator.writeToFile(number_of_items_in_order_sequence)
+    packing_plan_evaluator.write_to_file(number_of_items_in_order_sequence)
 
     if failed_packing_plan_ids:
         logger.error(

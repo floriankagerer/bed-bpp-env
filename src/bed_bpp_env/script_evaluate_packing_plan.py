@@ -174,4 +174,4 @@ if __name__ == "__main__":
         packing_plan_evaluator.evaluate(packing_plan, order)
         logger.info(f"complete evaluation of order/packing plan took {round(perf_counter() - start_time, 3)} seconds")
 
-    packing_plan_evaluator.writeToFile(number_of_items_in_order_sequence)
+    packing_plan_evaluator.write_to_file(number_of_items_in_order_sequence)

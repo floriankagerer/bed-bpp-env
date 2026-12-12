@@ -9,6 +9,24 @@ from bed_bpp_env.data_model.type_alias import RGBAColor, RGBColor
 
 logger = logging.getLogger(__name__)
 
+COLOR_DATABASES_DIR = Path(__file__).parents[2] / "visualization" / "colors"
+"""The directory that contains the color databases of the order sequences."""
+
+
+def load_color_database(order_sequence_path: Path) -> dict[str, dict[str, str]]:
+    """
+    Loads the color database of the given order sequence. It is stored as `colordb_<file name of the order sequence>`
+    in `COLOR_DATABASES_DIR`.
+
+    Args:
+        order_sequence_path (Path): The path to the file that contains the order sequence.
+
+    Returns:
+        dict[str, dict[str, str]]: The colors of the items with the order IDs as keys.
+    """
+    with open(COLOR_DATABASES_DIR / f"colordb_{order_sequence_path.name}") as file:
+        return json.load(file, parse_int=False)
+
 
 def load_custom_hex_color_map(file_path: Path) -> dict[str, str]:
     with open(file_path) as file:

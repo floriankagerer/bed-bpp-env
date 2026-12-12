@@ -8,6 +8,7 @@ The above mentioned command runs Blender in the background (-b) and opens the fi
 """
 
 import logging
+import statistics
 from pathlib import Path
 from time import perf_counter
 from typing import Optional
@@ -18,7 +19,7 @@ from bed_bpp_env.data_model.action import Action
 from bed_bpp_env.evaluation.blender.bpy_helpers.objects import get_name, get_objects
 from bed_bpp_env.evaluation.blender.bpy_helpers.position import get_position
 from bed_bpp_env.evaluation.blender.bpy_helpers.scene import get_render_range, get_scene, set_frame
-from bed_bpp_env.evaluation.blender.coloring import create_item_rgb_color_map
+from bed_bpp_env.evaluation.blender.coloring import create_item_rgb_color_map, load_custom_hex_color_map
 from bed_bpp_env.evaluation.blender.scene_setup import initialize_scene
 from bed_bpp_env.evaluation.blender.target import Target
 
@@ -129,16 +130,84 @@ def retrieve_item_positions(
     return item_locations
 
 
+def run_stability_check_in_blender(
+    order_number: str,
+    target_name: str,
+    serialized_actions: list[dict],
+    item_custom_color_name_map: dict[str, str],
+    output_dir: Path,
+    render_scene: bool,
+) -> dict[str, float]:
+    """
+    Runs the stability check of a packing plan in the currently opened Blender file: the scene is created, the rigid
+    body simulation is run, and the movements of the items in z-direction are appended to `stability.txt` in the output
+    directory. Optionally, the first and the last frame are rendered.
+
+    Args:
+        order_number (str): The ID of the order.
+        target_name (str): The name of the palletizing target, e.g., "euro-pallet".
+        serialized_actions (list[dict]): The serialized actions of the packing plan.
+        item_custom_color_name_map (dict[str, str]): Contains which item has which custom color name.
+        output_dir (Path): The directory where the results are stored.
+        render_scene (bool): Indicates whether the first and the last frame are rendered and stored on disk.
+
+    Returns:
+        dict[str, float]: The mean and the maximum movement of the items in z-direction in meters.
+    """
+    action_plan = deserialize_actions(serialized_actions)
+    target = Target(target_name)
+
+    prepare_blender_file(
+        target=target,
+        actions=action_plan,
+        item_custom_color_name_map=item_custom_color_name_map,
+        objects_to_keep=FIXED_OBJECTS,
+    )
+
+    run_simulation()
+
+    first_and_last_frame = get_render_range()
+
+    # retrieve positions of items
+    item_positions = retrieve_item_positions(first_and_last_frame, FIXED_OBJECTS)
+
+    # compare the previously stored item locations
+    start_time = perf_counter()
+    first_frame, last_frame = first_and_last_frame
+    z_movements = []
+    for frame_and_positions in item_positions.values():
+        start_position = frame_and_positions.get(first_frame)
+        end_position = frame_and_positions.get(last_frame)
+        z_movements.append(abs(start_position[-1] - end_position[-1]))
+
+    logger.debug(f"z movements calculation took \t{round(1000 * (perf_counter() - start_time))} ms")
+    # append the KPIs to a file
+    movement_values = {"mean_z-movements/m": statistics.fmean(z_movements), "max_z-movements/m": max(z_movements)}
+
+    output_dir.mkdir(exist_ok=True)
+    with open(output_dir.joinpath("stability.txt"), "a") as file:
+        file.write(f"{order_number}:{str(movement_values)}\n")
+
+    # render and store the currently set frames
+    if render_scene:
+        render_directory = output_dir.joinpath("render/")
+        render_directory.mkdir(exist_ok=True)
+        scene = get_scene()
+        for frame in first_and_last_frame:
+            set_frame(scene, frame)
+
+            bpy.context.scene.render.filepath = str(render_directory.joinpath(f"{order_number}_frame_{frame}"))
+            bpy.ops.render.render(write_still=True)
+
+    return movement_values
+
+
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
 if __name__ == "__main__":
     import ast
-    import math
-    import statistics
     import sys
     import time
-
-    from bed_bpp_env.evaluation.blender.coloring import load_custom_hex_color_map
 
     blenderMainStart = time.time()
     # get all arguments after "--"
@@ -167,54 +236,13 @@ if __name__ == "__main__":
     """The directore where the results are stored (Path)."""
 
     # # #
-    action_plan = deserialize_actions(ORDER_PP)
-    target = Target(TARGET)
-
-    prepare_blender_file(
-        target=target, actions=action_plan, item_custom_color_name_map=ORDER_COLORS, objects_to_keep=FIXED_OBJECTS
+    run_stability_check_in_blender(
+        order_number=ORDER_NUMBER,
+        target_name=TARGET,
+        serialized_actions=ORDER_PP,
+        item_custom_color_name_map=ORDER_COLORS,
+        output_dir=OUTPUT_DIR,
+        render_scene=RENDER_SCENE,
     )
-
-    run_simulation()
-
-    first_and_last_frame = get_render_range()
-
-    # retrieve positions of items
-    item_positions = retrieve_item_positions(first_and_last_frame, FIXED_OBJECTS)
-
-    # compare the previously stored item locations
-    startTime = time.time()
-    first_frame, last_frame = first_and_last_frame
-    itemMovements = []
-    zMovements = []
-    for itemName, frameAndPositions in item_positions.items():
-        startPos = frameAndPositions.get(first_frame)
-        endPos = frameAndPositions.get(last_frame)
-
-        itemDelta = math.dist(startPos, endPos)
-        itemMovements.append(itemDelta)
-
-        zMovements.append(abs(startPos[-1] - endPos[-1]))
-
-    logger.debug(f"z movements calculation took \t{round(1000 * (time.time() - startTime))} ms")
-    # append the KPIs to a file
-    movementValues = {"mean_z-movements/m": statistics.fmean(zMovements), "max_z-movements/m": max(zMovements)}
-    evalFile = OUTPUT_DIR.joinpath("stability.txt")
-
-    if not OUTPUT_DIR.exists():
-        OUTPUT_DIR.mkdir(exist_ok=True)
-    with open(evalFile, "a") as file:
-        file.write(f"{ORDER_NUMBER}:{str(movementValues)}\n")
-
-    # render and store the currently set frames
-    if RENDER_SCENE:
-        RENDERDIRECTORY = OUTPUT_DIR.joinpath("render/")
-        RENDERDIRECTORY.mkdir(exist_ok=True)
-        scene = get_scene()
-        for frame in first_and_last_frame:
-            set_frame(scene, frame)
-
-            renderFilepath = RENDERDIRECTORY.joinpath(f"{ORDER_NUMBER}_frame_{frame}")
-            bpy.context.scene.render.filepath = str(renderFilepath)
-            bpy.ops.render.render(write_still=True)
 
     logger.debug(f"scene_creation.py finished after {round(time.time() - blenderMainStart, 3)} seconds")

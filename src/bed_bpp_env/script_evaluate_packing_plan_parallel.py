@@ -112,7 +112,9 @@ if __name__ == "__main__":
 
         # the evaluator is created right before the evaluation, since its creation marks the start of the evaluation
         packing_plan_evaluator = PackingPlanEvaluator()
-        result = evaluate_in_parallel(packing_plans, orders, stability_check, EVALOUTPUTDIR, args.number_of_workers)
+        result = evaluate_in_parallel(
+            packing_plans, orders, stability_check, EVALOUTPUTDIR, args.number_of_workers, retries=args.retries
+        )
 
     if not result.kpis:
         logger.error(f"all {len(packing_plans)} evaluations failed, no results are written")

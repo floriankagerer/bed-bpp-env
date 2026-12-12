@@ -18,12 +18,16 @@ ARG_NAME_BLENDER_BACKGROUND = "background"
 ARG_NAME_RENDER_SCENE = "render"
 ARG_NAME_WORKERS = "workers"
 ARG_NAME_TIMEOUT = "timeout"
+ARG_NAME_RETRIES = "retries"
 
 DEFAULT_NUMBER_OF_WORKERS = max(1, (os.cpu_count() or 2) - 1)
 """The default number of Blender stability checks that run at the same time. One core is left for the main process."""
 
 DEFAULT_TIMEOUT_SECONDS = 600.0
 """The default time in seconds that a single stability check may take, including rendering."""
+
+DEFAULT_RETRIES = 1
+"""The default number of times a failed stability check is run again."""
 
 
 def add_evaluation_arguments(parser: argparse._ActionsContainer) -> None:
@@ -75,7 +79,14 @@ def add_evaluation_arguments(parser: argparse._ActionsContainer) -> None:
         f"stopped and the order counts as failed. Only applies if Blender runs in background. Defaults to "
         f"{DEFAULT_TIMEOUT_SECONDS:g} seconds.",
     )
-
+    parser.add_argument(
+        f"--{ARG_NAME_RETRIES}",
+        type=int,
+        default=DEFAULT_RETRIES,
+        help="Defines how often a failed stability check, e.g., after a crash or a timeout of Blender, is run again. "
+        "The retries run after all other stability checks. 0 turns retrying off. Defaults to "
+        f"{DEFAULT_RETRIES}.",
+    )
 
 def confirm_blender_windows(number_of_workers: int, ask: Callable[[str], str] = input) -> bool:
     """

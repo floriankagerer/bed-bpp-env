@@ -8,7 +8,7 @@ check is finished.
 
 The stability checks of the big orders, i.e., the orders with many items, are started first. They take the longest, so
 the small orders can fill the workers that are free in the meantime and no worker has to wait at the end for a big order
-that was started late.
+that was started late. Failed stability checks can be run again at the end.
 """
 
 import logging
@@ -78,10 +78,15 @@ def evaluate_in_parallel(
     run_stability_check: Callable[[PackingPlan], None],
     evaluation_output_dir: Path,
     number_of_workers: int,
+    retries: int = 0,
 ) -> ParallelEvaluationResult:
     """
     Runs the stability checks of the packing plans in parallel, beginning with the biggest orders, and calculates the
     KPIs of a packing plan as soon as its stability check is finished.
+
+    If stability checks fail, e.g., because Blender crashed or took too long, they are run again at the end: after all
+    stability checks of a round are finished, the failed ones are run in a new round, again beginning with the biggest
+    orders. A failed KPI calculation is not repeated, since it fails the same way every time.
 
     Args:
         packing_plans (list[PackingPlan]): The packing plans that are evaluated.
@@ -90,44 +95,58 @@ def evaluate_in_parallel(
             result to the file `stability.txt` in `evaluation_output_dir`. It is called in a thread.
         evaluation_output_dir (Path): The directory that contains the results of the stability checks.
         number_of_workers (int): The number of stability checks and KPI calculations that run in parallel.
+        retries (int): How often a failed stability check is run again. Defaults to 0, i.e., no retries.
 
     Returns:
-        ParallelEvaluationResult: The KPIs of the packing plans and the IDs of the failed packing plans.
+        ParallelEvaluationResult: The KPIs of the packing plans and the IDs of the packing plans that still failed
+            after all retries.
     """
-    packing_plans_by_size = sort_packing_plans_by_order_size(packing_plans, orders)
-    logger.info(f"run {len(packing_plans)} evaluations with {number_of_workers} workers")
-    logger.info(
-        "start the stability checks in the order "
-        + ", ".join(f"{plan.id} ({len(orders[plan.id].item_sequence)} items)" for plan in packing_plans_by_size)
-    )
+    logger.info(f"run {len(packing_plans)} evaluations with {number_of_workers} workers and {retries} retries")
 
     start_time_evaluation = perf_counter()
     kpis_of_packing_plans: dict[str, dict] = {}
-    failed_packing_plan_ids: list[str] = []
+    failed_kpi_packing_plan_ids: list[str] = []
+    pending_packing_plans = packing_plans
     with (
         ThreadPoolExecutor(max_workers=number_of_workers) as stability_check_executor,
         ProcessPoolExecutor(max_workers=number_of_workers) as kpi_executor,
     ):
-        stability_check_futures = {
-            stability_check_executor.submit(
-                run_timed_stability_check, run_stability_check, packing_plan
-            ): packing_plan
-            for packing_plan in packing_plans_by_size
-        }
         kpi_futures: dict[Future, PackingPlan] = {}
-        for future in as_completed(stability_check_futures):
-            packing_plan = stability_check_futures[future]
-            try:
-                duration = future.result()
-            except Exception:
-                logger.exception(f"blender stability check of {packing_plan.id} failed")
-                failed_packing_plan_ids.append(packing_plan.id)
-                continue
-            logger.info(f"blender stability check of {packing_plan.id} took {round(duration, 3)} seconds")
-            kpi_future = kpi_executor.submit(
-                evaluate_packing_plan, packing_plan, orders[packing_plan.id], evaluation_output_dir
+        for round_index in range(retries + 1):
+            packing_plans_by_size = sort_packing_plans_by_order_size(pending_packing_plans, orders)
+            if round_index > 0:
+                logger.warning(
+                    f"retry {len(packing_plans_by_size)} failed stability checks (retry {round_index} of {retries})"
+                )
+            logger.info(
+                "start the stability checks in the order "
+                + ", ".join(f"{plan.id} ({len(orders[plan.id].item_sequence)} items)" for plan in packing_plans_by_size)
             )
-            kpi_futures[kpi_future] = packing_plan
+
+            stability_check_futures = {
+                stability_check_executor.submit(
+                    run_timed_stability_check, run_stability_check, packing_plan
+                ): packing_plan
+                for packing_plan in packing_plans_by_size
+            }
+            failed_stability_checks: list[PackingPlan] = []
+            for future in as_completed(stability_check_futures):
+                packing_plan = stability_check_futures[future]
+                try:
+                    duration = future.result()
+                except Exception:
+                    logger.exception(f"blender stability check of {packing_plan.id} failed")
+                    failed_stability_checks.append(packing_plan)
+                    continue
+                logger.info(f"blender stability check of {packing_plan.id} took {round(duration, 3)} seconds")
+                kpi_future = kpi_executor.submit(
+                    evaluate_packing_plan, packing_plan, orders[packing_plan.id], evaluation_output_dir
+                )
+                kpi_futures[kpi_future] = packing_plan
+
+            pending_packing_plans = failed_stability_checks
+            if not pending_packing_plans:
+                break
         logger.info(f"all blender stability checks took {round(perf_counter() - start_time_evaluation, 3)} seconds")
 
         for future in as_completed(kpi_futures):
@@ -136,7 +155,7 @@ def evaluate_in_parallel(
                 kpis_of_packing_plans[packing_plan.id] = future.result()
             except Exception:
                 logger.exception(f"evaluation of {packing_plan.id} failed")
-                failed_packing_plan_ids.append(packing_plan.id)
+                failed_kpi_packing_plan_ids.append(packing_plan.id)
     logger.info(f"complete evaluation of all orders took {round(perf_counter() - start_time_evaluation, 3)} seconds")
 
     kpis_in_order_of_packing_plans = [
@@ -144,4 +163,5 @@ def evaluate_in_parallel(
         for packing_plan in packing_plans
         if packing_plan.id in kpis_of_packing_plans
     ]
+    failed_packing_plan_ids = [plan.id for plan in pending_packing_plans] + failed_kpi_packing_plan_ids
     return ParallelEvaluationResult(kpis_in_order_of_packing_plans, failed_packing_plan_ids)

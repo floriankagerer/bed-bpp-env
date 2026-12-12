@@ -7,6 +7,7 @@ import pytest
 
 from bed_bpp_env.evaluation.arguments import (
     DEFAULT_NUMBER_OF_WORKERS,
+    DEFAULT_RETRIES,
     DEFAULT_TIMEOUT_SECONDS,
     add_evaluation_arguments,
     confirm_blender_windows,
@@ -45,14 +46,19 @@ def test_defaults() -> None:
         render_scene=False,
         number_of_workers=DEFAULT_NUMBER_OF_WORKERS,
         timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
+        retries=DEFAULT_RETRIES,
     )
+    assert DEFAULT_RETRIES == 1
     assert DEFAULT_NUMBER_OF_WORKERS >= 1
 
 
 def test_given_arguments() -> None:
     """Tests whether the given values are used; `-b` opens Blender, i.e., it is not run in background."""
     args = EvaluationArguments.from_parsed(
-        parse("--data", "orders.json", "--packing_plan", "plans.json", "-b", "-r", "-w", "3", "--timeout", "12.5")
+        parse(
+            "--data", "orders.json", "--packing_plan", "plans.json", "-b", "-r", "-w", "3", "--timeout", "12.5",
+            "--retries", "0",
+        )  # fmt: skip
     )
 
     assert args == EvaluationArguments(
@@ -62,6 +68,7 @@ def test_given_arguments() -> None:
         render_scene=True,
         number_of_workers=3,
         timeout_seconds=12.5,
+        retries=0,
     )
 
 
@@ -77,6 +84,12 @@ def test_invalid_timeout(timeout: str) -> None:
     """Tests whether a timeout that is not positive raises a `ValueError`."""
     with pytest.raises(ValueError, match="the timeout must be positive"):
         EvaluationArguments.from_parsed(parse("--timeout", timeout))
+
+
+def test_invalid_number_of_retries() -> None:
+    """Tests whether a negative number of retries raises a `ValueError`."""
+    with pytest.raises(ValueError, match="the number of retries must not be negative"):
+        EvaluationArguments.from_parsed(parse("--retries", "-1"))
 
 
 @pytest.mark.parametrize(

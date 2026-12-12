@@ -7,6 +7,10 @@ runs in its own Blender subprocess. To this end, a pool of threads is sufficient
 subprocess. The KPIs are calculated in a pool of processes, because the calculation is done in Python and would be
 limited by the GIL in threads. The calculation for an order starts as soon as its stability check is finished. Writing
 the results is done at the end.
+
+The stability checks of the big orders, i.e., the orders with many items, are started first. They take the longest, so
+the small orders can fill the workers that are free in the meantime and no worker has to wait at the end for a big order
+that was started late. The order of the results in the file is not affected, it is the order of the given packing plans.
 """
 
 import json
@@ -106,6 +110,21 @@ def create_order_for_packing_plan(
     order_init_kwargs = order_data[packing_plan.id].copy()
     order_init_kwargs.update({"id": packing_plan.id})
     return Order.from_dict(order_init_kwargs)
+
+
+def sort_packing_plans_by_order_size(packing_plans: list[PackingPlan], orders: dict[str, Order]) -> list[PackingPlan]:
+    """
+    Sorts the packing plans with respect to the number of items in their orders, beginning with the biggest order.
+
+    Args:
+        packing_plans (list[PackingPlan]): The packing plans that are sorted.
+        orders (dict[str, Order]): The orders of the packing plans with the ID of the packing plan as key.
+
+    Returns:
+        list[PackingPlan]: A new list with the packing plans, orders with the same number of items keep their relative
+            order.
+    """
+    return sorted(packing_plans, key=lambda packing_plan: len(orders[packing_plan.id].item_sequence), reverse=True)
 
 
 def evaluate_packing_plan(packing_plan: PackingPlan, order: Order, evaluation_output_dir: Path) -> dict:
@@ -218,7 +237,12 @@ if __name__ == "__main__":
         return perf_counter() - start_time
 
     # Start the stability checks in parallel and the calculation of the KPIs as soon as a stability check is finished
+    packing_plans_by_size = sort_packing_plans_by_order_size(packing_plans, orders)
     logger.info(f"run {len(packing_plans)} evaluations with {number_of_workers} workers")
+    logger.info(
+        "start the stability checks in the order "
+        + ", ".join(f"{plan.id} ({len(orders[plan.id].item_sequence)} items)" for plan in packing_plans_by_size)
+    )
     start_time_evaluation = perf_counter()
     kpis_of_packing_plans: dict[str, dict] = {}
     failed_packing_plan_ids: list[str] = []
@@ -228,7 +252,7 @@ if __name__ == "__main__":
     ):
         stability_check_futures = {
             stability_check_executor.submit(run_stability_check, packing_plan): packing_plan
-            for packing_plan in packing_plans
+            for packing_plan in packing_plans_by_size
         }
         kpi_futures = {}
         for future in as_completed(stability_check_futures):

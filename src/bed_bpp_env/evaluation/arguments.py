@@ -4,14 +4,10 @@ dataclass `EvaluationArguments`.
 """
 
 import argparse
-import logging
 import os
-from collections.abc import Callable
 
 from bed_bpp_env.evaluation.blender.blender_worker import DEFAULT_TIMEOUT_SECONDS
 from bed_bpp_env.utils import getPathToExampleData
-
-logger = logging.getLogger(__name__)
 
 ARG_NAME_ORDER_PATH = "data"
 ARG_NAME_PACKING_PLAN_PATH = "packing_plan"
@@ -85,22 +81,3 @@ def add_evaluation_arguments(parser: argparse._ActionsContainer) -> None:
         "The retries run after all other stability checks. 0 turns retrying off. Defaults to "
         f"{DEFAULT_RETRIES}.",
     )
-
-def confirm_blender_windows(number_of_workers: int, ask: Callable[[str], str] = input) -> bool:
-    """
-    Warns that Blender is not run in background and asks whether to continue. In this case, a new Blender instance with
-    a window is opened for every packing plan, instead of keeping Blender instances open in background.
-
-    Args:
-        number_of_workers (int): The number of stability checks that run in parallel, i.e., of open Blender windows.
-        ask (Callable[[str], str]): Asks the user and returns the answer. Defaults to `input`.
-
-    Returns:
-        bool: `True` if the user answers with "y" or "yes", ignoring the case, else `False`.
-    """
-    logger.warning(
-        "Blender is not run in background: a new Blender instance with a window is opened for every packing plan, up "
-        f"to {number_of_workers} at the same time. This is slower than running Blender in background."
-    )
-    answer = ask("Continue? [y/N] ")
-    return answer.strip().lower() in ("y", "yes")

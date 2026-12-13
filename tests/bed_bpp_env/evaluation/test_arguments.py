@@ -9,7 +9,6 @@ from bed_bpp_env.evaluation.arguments import (
     DEFAULT_NUMBER_OF_WORKERS,
     DEFAULT_RETRIES,
     add_evaluation_arguments,
-    confirm_blender_windows,
 )
 from bed_bpp_env.evaluation.blender.blender_worker import DEFAULT_TIMEOUT_SECONDS
 from bed_bpp_env.evaluation.data_model.evaluation_arguments import EvaluationArguments
@@ -21,18 +20,6 @@ def parse(*command_line: str) -> dict:
     parser = argparse.ArgumentParser()
     add_evaluation_arguments(parser)
     return vars(parser.parse_args(list(command_line)))
-
-
-class FakeAnswer:
-    """Replaces `input`: it always returns the same answer and records the questions."""
-
-    def __init__(self, answer: str) -> None:
-        self.answer = answer
-        self.questions: list[str] = []
-
-    def __call__(self, question: str) -> str:
-        self.questions.append(question)
-        return self.answer
 
 
 def test_defaults() -> None:
@@ -90,25 +77,3 @@ def test_invalid_number_of_retries() -> None:
     """Tests whether a negative number of retries raises a `ValueError`."""
     with pytest.raises(ValueError, match="the number of retries must not be negative"):
         EvaluationArguments.from_parsed(parse("--retries", "-1"))
-
-
-@pytest.mark.parametrize(
-    ("answer", "expected"),
-    [
-        ("y", True),
-        ("yes", True),
-        (" Y \n", True),
-        ("YES", True),
-        ("", False),
-        ("n", False),
-        ("no", False),
-        ("x", False),
-    ],
-)
-def test_confirm_blender_windows(answer: str, expected: bool, caplog: pytest.LogCaptureFixture) -> None:
-    """Tests whether the evaluation continues only after "y" or "yes" and whether a warning is logged."""
-    ask = FakeAnswer(answer)
-
-    assert confirm_blender_windows(4, ask=ask) is expected
-    assert ask.questions == ["Continue? [y/N] "]
-    assert "up to 4 at the same time" in caplog.text

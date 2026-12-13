@@ -12,13 +12,14 @@ packing plan gets its own Blender instance, as before, and the script asks wheth
 """
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 import bed_bpp_env.utils as utils
 from bed_bpp_env.data_model.order import Order
 from bed_bpp_env.data_model.packing_plan import PackingPlan
 from bed_bpp_env.evaluation import EVALOUTPUTDIR
-from bed_bpp_env.evaluation.arguments import add_evaluation_arguments, confirm_blender_windows
+from bed_bpp_env.evaluation.arguments import add_evaluation_arguments
 from bed_bpp_env.evaluation.blender.coloring import load_color_database
 from bed_bpp_env.evaluation.blender.configuration import retrieve_blender_path, retrieve_blender_version
 from bed_bpp_env.evaluation.data_model.evaluation_arguments import EvaluationArguments
@@ -59,6 +60,32 @@ def load_data(args: EvaluationArguments) -> tuple[list[PackingPlan], dict[str, O
     # TODO (florian): Add a check that tests whether the packing plan contains the same items as the order.
     color_database = load_color_database(args.order_sequence_path)
     return packing_plans, orders, color_database
+
+
+def confirm_blender_windows(number_of_workers: int, ask: Callable[[str], str] = input) -> bool:
+    """
+    Warns that Blender is not run in background and asks whether to continue. In this case, a new Blender instance with
+    a window is opened for every packing plan, instead of keeping Blender instances open in background.
+
+    Args:
+        number_of_workers (int): The number of stability checks that run in parallel, i.e., of open Blender windows.
+        ask (Callable[[str], str]): Asks the user and returns the answer. Defaults to `input`.
+
+    Returns:
+        bool: `True` if the user answers with "y" or "yes", ignoring the case. `False` for every other answer and if
+            there is no way to answer, i.e., the input is closed.
+    """
+    logger.warning(
+        "Blender is not run in background: a new Blender instance with a window is opened for every packing plan, up "
+        f"to {number_of_workers} at the same time. This is slower than running Blender in background, and there is no "
+        "timeout, so a Blender instance that hangs blocks its place until its window is closed."
+    )
+    try:
+        answer = ask("Continue? [y/N] ")
+    except EOFError:
+        logger.warning("there is no input to answer the question")
+        return False
+    return answer.strip().lower() in ("y", "yes")
 
 
 def write_results(

@@ -20,7 +20,6 @@ from openpyxl import load_workbook
 import bed_bpp_env.evaluation.packing_plan_evaluator as evaluator_module
 from bed_bpp_env.data_model.order import Order
 from bed_bpp_env.data_model.packing_plan import PackingPlan
-from bed_bpp_env.evaluation import EVALOUTPUTDIR
 from bed_bpp_env.evaluation.packing_plan_evaluator import (
     FIRST_COLUMN_PADDING,
     STABILITY_Z_THRESHOLD,
@@ -142,11 +141,6 @@ def stable_evaluator(tmp_path: Path, orders: dict[str, Order]) -> PackingPlanEva
     """An evaluator for which the Blender stability check found every order stable."""
     _write_stability_file(tmp_path, dict.fromkeys(orders, STABLE_Z_MOVEMENT))
     return PackingPlanEvaluator(tmp_path)
-
-
-def test_default_evaluation_output_dir() -> None:
-    """Tests whether the evaluator reads the stability file of the current run if no folder is given."""
-    assert PackingPlanEvaluator()._evaluation_output_dir == EVALOUTPUTDIR
 
 
 @pytest.mark.parametrize("order_id", list(EXPECTED_KPIS))

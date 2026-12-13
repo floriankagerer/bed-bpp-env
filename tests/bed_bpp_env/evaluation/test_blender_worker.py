@@ -30,13 +30,14 @@ FAKE_WORKER = """
 import sys
 import time
 from bed_bpp_env.evaluation.blender.worker_protocol import decode_job, encode_response
+from bed_bpp_env.evaluation.data_model.stability_check_response import StabilityCheckResponse
 
 with open(sys.argv[1], "a") as starts:
     starts.write("started\\n")
 print("Blender 4.5.4 LTS (fake)", flush=True)
 for line in sys.stdin:
     job = decode_job(line)
-    order_number = job["order_number"]
+    order_number = job.order_number
     if order_number.startswith("crash"):
         sys.exit(3)
     if order_number.startswith("hang"):
@@ -44,10 +45,10 @@ for line in sys.stdin:
         time.sleep(60)
     print("Read blend: template.blend", flush=True)
     if order_number.startswith("error"):
-        response = encode_response(order_number, error="ValueError: target unknown")
+        response = StabilityCheckResponse(order_number, error="ValueError: target unknown")
     else:
-        response = encode_response(order_number, movements=MOVEMENTS)
-    sys.stdout.write("Fra:240 " + response)
+        response = StabilityCheckResponse(order_number, movements=MOVEMENTS)
+    sys.stdout.write("Fra:240 " + encode_response(response))
     sys.stdout.flush()
 """
 

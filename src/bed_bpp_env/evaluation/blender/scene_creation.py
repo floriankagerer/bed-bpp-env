@@ -22,6 +22,7 @@ from bed_bpp_env.evaluation.blender.bpy_helpers.scene import get_render_range, g
 from bed_bpp_env.evaluation.blender.coloring import create_item_rgb_color_map, load_custom_hex_color_map
 from bed_bpp_env.evaluation.blender.scene_setup import initialize_scene
 from bed_bpp_env.evaluation.blender.target import Target
+from bed_bpp_env.evaluation.data_model.stability_check_job import StabilityCheckJob
 
 logger = logging.getLogger(__name__)
 
@@ -130,37 +131,25 @@ def retrieve_item_positions(
     return item_locations
 
 
-def run_stability_check_in_blender(
-    order_number: str,
-    target_name: str,
-    serialized_actions: list[dict],
-    item_custom_color_name_map: dict[str, str],
-    output_dir: Path,
-    render_scene: bool,
-) -> dict[str, float]:
+def run_stability_check_in_blender(job: StabilityCheckJob) -> dict[str, float]:
     """
     Runs the stability check of a packing plan in the currently opened Blender file: the scene is created, the rigid
     body simulation is run, and the movements of the items in z-direction are appended to `stability.txt` in the output
     directory. Optionally, the first and the last frame are rendered.
 
     Args:
-        order_number (str): The ID of the order.
-        target_name (str): The name of the palletizing target, e.g., "euro-pallet".
-        serialized_actions (list[dict]): The serialized actions of the packing plan.
-        item_custom_color_name_map (dict[str, str]): Contains which item has which custom color name.
-        output_dir (Path): The directory where the results are stored.
-        render_scene (bool): Indicates whether the first and the last frame are rendered and stored on disk.
+        job (StabilityCheckJob): The stability check that is run.
 
     Returns:
         dict[str, float]: The mean and the maximum movement of the items in z-direction in meters.
     """
-    action_plan = deserialize_actions(serialized_actions)
-    target = Target(target_name)
+    action_plan = deserialize_actions(job.serialized_actions)
+    target = Target(job.target_name)
 
     prepare_blender_file(
         target=target,
         actions=action_plan,
-        item_custom_color_name_map=item_custom_color_name_map,
+        item_custom_color_name_map=job.item_custom_color_name_map,
         objects_to_keep=FIXED_OBJECTS,
     )
 
@@ -184,19 +173,19 @@ def run_stability_check_in_blender(
     # append the KPIs to a file
     movement_values = {"mean_z-movements/m": statistics.fmean(z_movements), "max_z-movements/m": max(z_movements)}
 
-    output_dir.mkdir(exist_ok=True)
-    with open(output_dir.joinpath("stability.txt"), "a") as file:
-        file.write(f"{order_number}:{str(movement_values)}\n")
+    job.output_dir.mkdir(exist_ok=True)
+    with open(job.output_dir.joinpath("stability.txt"), "a") as file:
+        file.write(f"{job.order_number}:{str(movement_values)}\n")
 
     # render and store the currently set frames
-    if render_scene:
-        render_directory = output_dir.joinpath("render/")
+    if job.render_scene:
+        render_directory = job.output_dir.joinpath("render/")
         render_directory.mkdir(exist_ok=True)
         scene = get_scene()
         for frame in first_and_last_frame:
             set_frame(scene, frame)
 
-            bpy.context.scene.render.filepath = str(render_directory.joinpath(f"{order_number}_frame_{frame}"))
+            bpy.context.scene.render.filepath = str(render_directory.joinpath(f"{job.order_number}_frame_{frame}"))
             bpy.ops.render.render(write_still=True)
 
     return movement_values
@@ -237,12 +226,14 @@ if __name__ == "__main__":
 
     # # #
     run_stability_check_in_blender(
-        order_number=ORDER_NUMBER,
-        target_name=TARGET,
-        serialized_actions=ORDER_PP,
-        item_custom_color_name_map=ORDER_COLORS,
-        output_dir=OUTPUT_DIR,
-        render_scene=RENDER_SCENE,
+        StabilityCheckJob(
+            order_number=ORDER_NUMBER,
+            target_name=TARGET,
+            serialized_actions=ORDER_PP,
+            item_custom_color_name_map=ORDER_COLORS,
+            output_dir=OUTPUT_DIR,
+            render_scene=RENDER_SCENE,
+        )
     )
 
     logger.debug(f"scene_creation.py finished after {round(time.time() - blenderMainStart, 3)} seconds")

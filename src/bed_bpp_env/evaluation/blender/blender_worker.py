@@ -17,6 +17,7 @@ from bed_bpp_env.data_model.order import Order
 from bed_bpp_env.data_model.packing_plan import PackingPlan
 from bed_bpp_env.evaluation.blender.stability_check import TEMPLATE_BLEND_PATH
 from bed_bpp_env.evaluation.blender.worker_protocol import decode_response, encode_job
+from bed_bpp_env.evaluation.data_model.stability_check_job import StabilityCheckJob
 
 logger = logging.getLogger(__name__)
 
@@ -132,16 +133,16 @@ class BlenderWorker:
                 than the timeout. In the last case, Blender is killed and started again with the next check.
         """
         process = self._ensure_started()
-        job = encode_job(
+        job = StabilityCheckJob(
             order_number=packing_plan.id,
             target_name=order.properties.target,
             serialized_actions=[action.to_dict() for action in packing_plan.actions],
             item_custom_color_name_map=colors,
-            output_dir=output_dir.as_posix(),
+            output_dir=output_dir,
             render_scene=render_scene,
         )
         try:
-            process.stdin.write(job)
+            process.stdin.write(encode_job(job))
             process.stdin.flush()
         except BrokenPipeError:
             raise self._fail(f"Blender ended before the stability check of {packing_plan.id}") from None
@@ -162,13 +163,11 @@ class BlenderWorker:
             if response is None:
                 logger.debug(f"blender: {line.rstrip()}")
                 continue
-            if response["order_number"] != packing_plan.id:
-                raise self._fail(f"expected the response for {packing_plan.id}, got {response['order_number']}")
-            if response["error"] is not None:
-                raise BlenderWorkerError(
-                    f"stability check of {packing_plan.id} failed in Blender:\n{response['error']}"
-                )
-            return response["movements"]
+            if response.order_number != packing_plan.id:
+                raise self._fail(f"expected the response for {packing_plan.id}, got {response.order_number}")
+            if response.error is not None:
+                raise BlenderWorkerError(f"stability check of {packing_plan.id} failed in Blender:\n{response.error}")
+            return response.movements
 
         return_code = process.wait()
         raise self._fail(f"Blender ended with code {return_code} during the stability check of {packing_plan.id}")

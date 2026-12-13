@@ -4,18 +4,26 @@ dataclass `EvaluationArguments`.
 """
 
 import argparse
+import logging
 import os
+from collections.abc import Callable
 
 from bed_bpp_env.utils import getPathToExampleData
+
+logger = logging.getLogger(__name__)
 
 ARG_NAME_ORDER_PATH = "data"
 ARG_NAME_PACKING_PLAN_PATH = "packing_plan"
 ARG_NAME_BLENDER_BACKGROUND = "background"
 ARG_NAME_RENDER_SCENE = "render"
 ARG_NAME_WORKERS = "workers"
+ARG_NAME_TIMEOUT = "timeout"
 
 DEFAULT_NUMBER_OF_WORKERS = max(1, (os.cpu_count() or 2) - 1)
 """The default number of Blender stability checks that run at the same time. One core is left for the main process."""
+
+DEFAULT_TIMEOUT_SECONDS = 600.0
+"""The default time in seconds that a single stability check may take, including rendering."""
 
 
 def add_evaluation_arguments(parser: argparse._ActionsContainer) -> None:
@@ -59,3 +67,31 @@ def add_evaluation_arguments(parser: argparse._ActionsContainer) -> None:
         help="Defines how many stability checks and how many KPI calculations run in parallel. Defaults to the number "
         "of CPU cores minus one.",
     )
+    parser.add_argument(
+        f"--{ARG_NAME_TIMEOUT}",
+        type=float,
+        default=DEFAULT_TIMEOUT_SECONDS,
+        help="Defines how many seconds a single stability check may take, including rendering, before Blender is "
+        f"stopped and the order counts as failed. Only applies if Blender runs in background. Defaults to "
+        f"{DEFAULT_TIMEOUT_SECONDS:g} seconds.",
+    )
+
+
+def confirm_blender_windows(number_of_workers: int, ask: Callable[[str], str] = input) -> bool:
+    """
+    Warns that Blender is not run in background and asks whether to continue. In this case, a new Blender instance with
+    a window is opened for every packing plan, instead of keeping Blender instances open in background.
+
+    Args:
+        number_of_workers (int): The number of stability checks that run in parallel, i.e., of open Blender windows.
+        ask (Callable[[str], str]): Asks the user and returns the answer. Defaults to `input`.
+
+    Returns:
+        bool: `True` if the user answers with "y" or "yes", ignoring the case, else `False`.
+    """
+    logger.warning(
+        "Blender is not run in background: a new Blender instance with a window is opened for every packing plan, up "
+        f"to {number_of_workers} at the same time. This is slower than running Blender in background."
+    )
+    answer = ask("Continue? [y/N] ")
+    return answer.strip().lower() in ("y", "yes")

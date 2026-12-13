@@ -5,26 +5,30 @@ are calculated.
 In contrast to `script_evaluate_packing_plan.py`, the orders are evaluated in parallel, see
 `bed_bpp_env.evaluation.parallel_evaluation`. The order of the results in the file is the order of the given packing
 plans.
+
+If Blender runs in background, which is the default, the Blender instances are kept open and run one stability check
+after the other, see `bed_bpp_env.evaluation.blender.blender_worker`. If Blender is opened with a window (`-b`), every
+packing plan gets its own Blender instance, as before, and the script asks whether to continue.
 """
 
 import logging
+from collections.abc import Callable
+from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 
 from bed_bpp_env.data_model.order import Order
 from bed_bpp_env.data_model.packing_plan import PackingPlan
-from bed_bpp_env.evaluation.blender.stability_check import run_blender_stability_check_in_subprocess
 
 logger = logging.getLogger(__name__)
 
 
 def run_stability_check(
     packing_plan: PackingPlan,
-    blender_path: Path,
+    stability_check: Callable[..., object],
     orders: dict[str, Order],
     color_database: dict[str, dict[str, str]],
     output_dir: Path,
-    run_blender_in_background: bool,
     render_scene: bool,
 ) -> None:
     """
@@ -32,20 +36,18 @@ def run_stability_check(
 
     Args:
         packing_plan (PackingPlan): The packing plan that is checked.
-        blender_path (Path): The path to Blender.
+        stability_check (Callable[..., object]): Runs a Blender stability check. It is called with the keyword arguments
+            `order`, `packing_plan`, `output_dir`, `colors` and `render_scene`.
         orders (dict[str, Order]): The orders of the packing plans with the ID of the packing plan as key.
         color_database (dict[str, dict[str, str]]): The colors of the items with the order IDs as keys.
         output_dir (Path): The directory the output is written to.
-        run_blender_in_background (bool): Indicates whether Blender is run in background.
         render_scene (bool): Indicates whether the scene is rendered.
     """
-    run_blender_stability_check_in_subprocess(
-        blender_path=blender_path,
+    stability_check(
         order=orders[packing_plan.id],
         packing_plan=packing_plan,
         output_dir=output_dir,
         colors=color_database[packing_plan.id],
-        run_blender_in_background=run_blender_in_background,
         render_scene=render_scene,
     )
 
@@ -55,9 +57,11 @@ def run_stability_check(
 if __name__ == "__main__":
     import bed_bpp_env.utils as utils
     from bed_bpp_env.evaluation import EVALOUTPUTDIR
-    from bed_bpp_env.evaluation.arguments import add_evaluation_arguments
+    from bed_bpp_env.evaluation.arguments import add_evaluation_arguments, confirm_blender_windows
+    from bed_bpp_env.evaluation.blender.blender_worker import BlenderWorkerPool
     from bed_bpp_env.evaluation.blender.coloring import load_color_database
     from bed_bpp_env.evaluation.blender.configuration import retrieve_blender_path, retrieve_blender_version
+    from bed_bpp_env.evaluation.blender.stability_check import run_blender_stability_check_in_subprocess
     from bed_bpp_env.evaluation.data_model.evaluation_arguments import EvaluationArguments
     from bed_bpp_env.evaluation.packing_plan_evaluator import PackingPlanEvaluator
     from bed_bpp_env.evaluation.parallel_evaluation import evaluate_in_parallel
@@ -81,21 +85,40 @@ if __name__ == "__main__":
     number_of_items_in_order_sequence = sum(len(order.item_sequence) for order in orders.values())
     logger.info(f"have {number_of_items_in_order_sequence} items in {args.order_sequence_path}")
 
-    packing_plan_evaluator = PackingPlanEvaluator()
     blender_path = retrieve_blender_path(ENTIRECONFIG["evaluation"])
 
-    stability_check = partial(
-        run_stability_check,
-        blender_path=blender_path,
-        orders=orders,
-        color_database=color_database,
-        output_dir=EVALOUTPUTDIR,
-        run_blender_in_background=args.run_blender_in_background,
-        render_scene=args.render_scene,
-    )
+    with ExitStack() as stack:
+        if args.run_blender_in_background:
+            pool = stack.enter_context(
+                BlenderWorkerPool(blender_path, args.number_of_workers, timeout_seconds=args.timeout_seconds)
+            )
+            blender_stability_check = pool.run_stability_check
+        else:
+            if not confirm_blender_windows(args.number_of_workers):
+                logger.info("evaluation cancelled")
+                raise SystemExit(0)
+            blender_stability_check = partial(
+                run_blender_stability_check_in_subprocess, blender_path=blender_path, run_blender_in_background=False
+            )
 
-    # evaluate and write the results
-    result = evaluate_in_parallel(packing_plans, orders, stability_check, EVALOUTPUTDIR, args.number_of_workers)
+        stability_check = partial(
+            run_stability_check,
+            stability_check=blender_stability_check,
+            orders=orders,
+            color_database=color_database,
+            output_dir=EVALOUTPUTDIR,
+            render_scene=args.render_scene,
+        )
+
+        # the evaluator is created right before the evaluation, since its creation marks the start of the evaluation
+        packing_plan_evaluator = PackingPlanEvaluator()
+        result = evaluate_in_parallel(packing_plans, orders, stability_check, EVALOUTPUTDIR, args.number_of_workers)
+
+    if not result.kpis:
+        logger.error(f"all {len(packing_plans)} evaluations failed, no results are written")
+        raise SystemExit(1)
+
+    # write the results
     for kpis in result.kpis:
         packing_plan_evaluator.add_evaluation_kpis(kpis)
 

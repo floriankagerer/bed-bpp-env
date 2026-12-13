@@ -1,36 +1,27 @@
 """Tests the functions of the script `script_evaluate_packing_plan_parallel`."""
 
-from functools import partial
-from pathlib import Path
-
-import bed_bpp_env.script_evaluate_packing_plan_parallel as script
-from bed_bpp_env.io_utils import load_order_sequence, load_packing_plan_sequence
+from bed_bpp_env.evaluation.data_model.evaluation_arguments import EvaluationArguments
+from bed_bpp_env.script_evaluate_packing_plan_parallel import load_data
 from bed_bpp_env.utils import getPathToExampleData
 
 
-def test_run_stability_check_uses_the_order_and_colors_of_the_packing_plan(tmp_path: Path) -> None:
-    """Tests whether the order and the colors that belong to the packing plan are passed to the Blender check."""
-    orders = {order.id: order for order in load_order_sequence(getPathToExampleData() / "5_bed-bpp.json")}
-    packing_plans = load_packing_plan_sequence(getPathToExampleData() / "packing_plan_5-bed-bpp.json")
-    color_database = {plan_id: {"color": plan_id} for plan_id in orders}
-    calls = []
-    stability_check = partial(
-        script.run_stability_check,
-        stability_check=lambda **kwargs: calls.append(kwargs),
-        orders=orders,
-        color_database=color_database,
-        output_dir=tmp_path,
-        render_scene=True,
+def test_load_data() -> None:
+    """Tests whether the packing plans, the orders and the colors of the example data are loaded."""
+    args = EvaluationArguments(
+        order_sequence_path=getPathToExampleData() / "5_bed-bpp.json",
+        packing_plans_path=getPathToExampleData() / "packing_plan_5-bed-bpp.json",
+        run_blender_in_background=True,
+        render_scene=False,
+        number_of_workers=1,
+        timeout_seconds=1.0,
+        retries=0,
     )
 
-    stability_check(packing_plans[2])
+    packing_plans, orders, color_database = load_data(args)
 
-    assert calls == [
-        {
-            "order": orders[packing_plans[2].id],
-            "packing_plan": packing_plans[2],
-            "output_dir": tmp_path,
-            "colors": {"color": packing_plans[2].id},
-            "render_scene": True,
-        }
-    ]
+    ids = ["00100408", "00100001", "00100002", "00100003", "00100004"]
+    assert [plan.id for plan in packing_plans] == ids
+    assert list(orders) == ids
+    assert all(order.id == order_id for order_id, order in orders.items())
+    assert sorted(color_database) == sorted(ids)
+

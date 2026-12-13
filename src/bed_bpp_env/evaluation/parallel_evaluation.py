@@ -40,6 +40,22 @@ def sort_packing_plans_by_order_size(packing_plans: list[PackingPlan], orders: d
     return sorted(packing_plans, key=lambda packing_plan: len(orders[packing_plan.id].item_sequence), reverse=True)
 
 
+def run_timed_stability_check(run_stability_check: Callable[[PackingPlan], None], packing_plan: PackingPlan) -> float:
+    """
+    Runs the stability check of the given packing plan and measures its duration.
+
+    Args:
+        run_stability_check (Callable[[PackingPlan], None]): Runs the stability check of a packing plan.
+        packing_plan (PackingPlan): The packing plan that is checked.
+
+    Returns:
+        float: The duration of the stability check in seconds.
+    """
+    start_time = perf_counter()
+    run_stability_check(packing_plan)
+    return perf_counter() - start_time
+
+
 def evaluate_packing_plan(packing_plan: PackingPlan, order: Order, evaluation_output_dir: Path) -> dict:
     """
     Calculates the KPIs of the given packing plan. This function runs in a worker process.
@@ -85,12 +101,6 @@ def evaluate_in_parallel(
         + ", ".join(f"{plan.id} ({len(orders[plan.id].item_sequence)} items)" for plan in packing_plans_by_size)
     )
 
-    def timed_stability_check(packing_plan: PackingPlan) -> float:
-        """Runs the stability check of the given packing plan and returns its duration in seconds."""
-        start_time = perf_counter()
-        run_stability_check(packing_plan)
-        return perf_counter() - start_time
-
     start_time_evaluation = perf_counter()
     kpis_of_packing_plans: dict[str, dict] = {}
     failed_packing_plan_ids: list[str] = []
@@ -99,7 +109,9 @@ def evaluate_in_parallel(
         ProcessPoolExecutor(max_workers=number_of_workers) as kpi_executor,
     ):
         stability_check_futures = {
-            stability_check_executor.submit(timed_stability_check, packing_plan): packing_plan
+            stability_check_executor.submit(
+                run_timed_stability_check, run_stability_check, packing_plan
+            ): packing_plan
             for packing_plan in packing_plans_by_size
         }
         kpi_futures: dict[Future, PackingPlan] = {}

@@ -8,6 +8,7 @@ import logging
 import os
 from collections.abc import Callable
 
+from bed_bpp_env.evaluation.blender.blender_worker import DEFAULT_TIMEOUT_SECONDS
 from bed_bpp_env.utils import getPathToExampleData
 
 logger = logging.getLogger(__name__)
@@ -22,9 +23,6 @@ ARG_NAME_RETRIES = "retries"
 
 DEFAULT_NUMBER_OF_WORKERS = max(1, (os.cpu_count() or 2) - 1)
 """The default number of Blender stability checks that run at the same time. One core is left for the main process."""
-
-DEFAULT_TIMEOUT_SECONDS = 600.0
-"""The default time in seconds that a single stability check may take, including rendering."""
 
 DEFAULT_RETRIES = 1
 """The default number of times a failed stability check is run again."""

@@ -15,7 +15,6 @@ from typing import IO, Self
 
 from bed_bpp_env.data_model.order import Order
 from bed_bpp_env.data_model.packing_plan import PackingPlan
-from bed_bpp_env.evaluation.arguments import DEFAULT_TIMEOUT_SECONDS
 from bed_bpp_env.evaluation.blender.stability_check import TEMPLATE_BLEND_PATH
 from bed_bpp_env.evaluation.blender.worker_protocol import decode_response, encode_job
 
@@ -23,6 +22,9 @@ logger = logging.getLogger(__name__)
 
 WORKER_SCRIPT_PATH = Path(__file__).parent / "stability_check_worker.py"
 """The path to the script that runs the stability checks in a long-running Blender instance."""
+
+DEFAULT_TIMEOUT_SECONDS = 600.0
+"""The default time in seconds that a single stability check may take, including rendering."""
 
 CLOSE_TIMEOUT_SECONDS = 30
 """How long to wait for a Blender instance to end after its stdin is closed before it is killed."""

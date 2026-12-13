@@ -8,10 +8,10 @@ import pytest
 from bed_bpp_env.evaluation.arguments import (
     DEFAULT_NUMBER_OF_WORKERS,
     DEFAULT_RETRIES,
-    DEFAULT_TIMEOUT_SECONDS,
     add_evaluation_arguments,
     confirm_blender_windows,
 )
+from bed_bpp_env.evaluation.blender.blender_worker import DEFAULT_TIMEOUT_SECONDS
 from bed_bpp_env.evaluation.data_model.evaluation_arguments import EvaluationArguments
 from bed_bpp_env.utils import getPathToExampleData
 

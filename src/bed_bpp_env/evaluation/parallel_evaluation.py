@@ -14,25 +14,15 @@ that was started late.
 import logging
 from collections.abc import Callable
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 
 from bed_bpp_env.data_model.order import Order
 from bed_bpp_env.data_model.packing_plan import PackingPlan
+from bed_bpp_env.evaluation.data_model.parallel_evaluation_result import ParallelEvaluationResult
 from bed_bpp_env.evaluation.packing_plan_evaluator import PackingPlanEvaluator
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class ParallelEvaluationResult:
-    """The result of the parallel evaluation of packing plans."""
-
-    kpis: list[dict]
-    """The KPIs of the successfully evaluated packing plans, in the order of the given packing plans."""
-    failed_packing_plan_ids: list[str]
-    """The IDs of the packing plans whose stability check or KPI calculation failed."""
 
 
 def sort_packing_plans_by_order_size(packing_plans: list[PackingPlan], orders: dict[str, Order]) -> list[PackingPlan]:

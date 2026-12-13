@@ -5,11 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from bed_bpp_env.evaluation.arguments import (
-    DEFAULT_NUMBER_OF_WORKERS,
-    EvaluationArguments,
-    add_evaluation_arguments,
-)
+from bed_bpp_env.evaluation.arguments import DEFAULT_NUMBER_OF_WORKERS, add_evaluation_arguments
+from bed_bpp_env.evaluation.data_model.evaluation_arguments import EvaluationArguments
 from bed_bpp_env.utils import getPathToExampleData
 
 

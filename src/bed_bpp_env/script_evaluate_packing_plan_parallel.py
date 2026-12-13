@@ -19,7 +19,8 @@ if __name__ == "__main__":
     import bed_bpp_env.utils as utils
     from bed_bpp_env.data_model.packing_plan import PackingPlan
     from bed_bpp_env.evaluation import EVALOUTPUTDIR
-    from bed_bpp_env.evaluation.arguments import EvaluationArguments, add_evaluation_arguments
+    from bed_bpp_env.evaluation.arguments import add_evaluation_arguments
+    from bed_bpp_env.evaluation.data_model.evaluation_arguments import EvaluationArguments
     from bed_bpp_env.evaluation.blender.coloring import load_color_database
     from bed_bpp_env.evaluation.blender.configuration import retrieve_blender_path, retrieve_blender_version
     from bed_bpp_env.evaluation.blender.stability_check import run_blender_stability_check_in_subprocess

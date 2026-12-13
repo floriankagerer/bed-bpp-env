@@ -11,7 +11,6 @@ import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
-from time import perf_counter
 from typing import Literal
 
 import pandas as pd
@@ -140,18 +139,12 @@ class PackingPlanEvaluator:
 
     def __init__(self, evaluation_output_dir: Path = EVALOUTPUTDIR) -> None:
         """
-        The creation of an evaluator marks the start of the evaluation.
-
         Args:
             evaluation_output_dir (Path): The directory that contains the file `stability.txt` with the results of the
                 Blender stability checks. Defaults to the evaluation output directory of the current run.
         """
         self._evaluation_output_dir = evaluation_output_dir
         """The directory that contains the results of the Blender stability checks."""
-        self._start_time = datetime.now()
-        """The local time at which the evaluation started, i.e., at which this evaluator was created."""
-        self._start_perf_counter = perf_counter()
-        """The value of the performance counter at the start of the evaluation. It is used to measure the duration."""
         self._evaluation_kpis = []
         """The values of the KPIs for each order that are stored in a file."""
         self._order_id = ""
@@ -414,6 +407,8 @@ class PackingPlanEvaluator:
         blender_version: str = UNKNOWN,
         script_name: str = UNKNOWN,
         arguments: dict | None = None,
+        start_time: datetime | None = None,
+        duration_seconds: float | None = None,
     ) -> None:
         """
         Writes the stored values of the KPIs to a file with the name `evaluation.xlsx`. The sheet `info` of the file
@@ -430,6 +425,10 @@ class PackingPlanEvaluator:
             arguments (dict | None): The arguments the script was run with. They are stored as JSON with an indentation
                 of 2, values that are not serializable, e.g., paths, are stored as strings. If `None`, no arguments are
                 stored.
+            start_time (datetime | None): The local time at which the evaluation started. It is written as
+                `YYYY-MM-DD HH:MM:SS`, or `"unknown"` if it is not given.
+            duration_seconds (float | None): The time in seconds that the evaluation took. It is written with a
+                precision of milliseconds, or as `"unknown"` if it is not given.
         """
         df_orderwise_evaluation = pd.DataFrame(data=self._evaluation_kpis)
 
@@ -457,8 +456,8 @@ class PackingPlanEvaluator:
             "evaluator_commit": commit,
             "evaluator_script": script_name,
             "arguments": json.dumps(arguments or {}, indent=2, default=str),
-            "evaluation_start": self._start_time.strftime(START_TIME_FORMAT),
-            "evaluation_duration/s": round(perf_counter() - self._start_perf_counter, 3),
+            "evaluation_start": UNKNOWN if start_time is None else start_time.strftime(START_TIME_FORMAT),
+            "evaluation_duration/s": UNKNOWN if duration_seconds is None else round(duration_seconds, 3),
         }
         info_df = pd.DataFrame.from_dict(info_dict, orient="index")
 

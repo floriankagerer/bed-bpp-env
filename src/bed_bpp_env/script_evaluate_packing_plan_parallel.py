@@ -111,6 +111,8 @@ def write_results(
         blender_version=blender_version,
         script_name=Path(__file__).name,
         arguments=PARSEDARGUMENTS,
+        start_time=result.start_time,
+        duration_seconds=result.duration_seconds,
     )
 
 
@@ -127,12 +129,11 @@ def main() -> None:
         logger.info("evaluation cancelled")
         raise SystemExit(0)
 
+    packing_plan_evaluator = PackingPlanEvaluator()
     with open_stability_check(
         blender_path, args.run_blender_in_background, args.number_of_workers, args.timeout_seconds
     ) as stability_check:
         checker = PackingPlanChecker(stability_check, orders, color_database, EVALOUTPUTDIR, args.render_scene)
-        # the evaluator is created right before the evaluation, since its creation marks the start of the evaluation
-        packing_plan_evaluator = PackingPlanEvaluator()
         result = evaluate_in_parallel(
             packing_plans, orders, checker, EVALOUTPUTDIR, args.number_of_workers, retries=args.retries
         )

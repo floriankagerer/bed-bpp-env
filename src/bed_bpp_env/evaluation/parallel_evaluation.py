@@ -14,6 +14,7 @@ that was started late. Failed stability checks can be run again at the end.
 import logging
 from collections.abc import Callable
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from datetime import datetime
 from pathlib import Path
 from time import perf_counter
 
@@ -175,11 +176,12 @@ def evaluate_in_parallel(
         retries (int): How often a failed stability check is run again. 0 means that no stability check is repeated.
 
     Returns:
-        ParallelEvaluationResult: The KPIs of the packing plans and the IDs of the packing plans that still failed
-            after all retries.
+        ParallelEvaluationResult: The KPIs of the packing plans, the IDs of the packing plans that still failed after
+            all retries, and the start time and the duration of the evaluation.
     """
     logger.info(f"run {len(packing_plans)} evaluations with {number_of_workers} workers and {retries} retries")
 
+    start_time = datetime.now()
     start_time_evaluation = perf_counter()
     kpi_futures: dict[Future, PackingPlan] = {}
     pending_packing_plans = packing_plans
@@ -206,7 +208,8 @@ def evaluate_in_parallel(
         logger.info(f"all blender stability checks took {round(perf_counter() - start_time_evaluation, 3)} seconds")
 
         kpis_of_packing_plans, failed_kpi_packing_plan_ids = _collect_kpis(kpi_futures)
-    logger.info(f"complete evaluation of all orders took {round(perf_counter() - start_time_evaluation, 3)} seconds")
+    duration_seconds = perf_counter() - start_time_evaluation
+    logger.info(f"complete evaluation of all orders took {round(duration_seconds, 3)} seconds")
 
     kpis_in_order_of_packing_plans = [
         kpis_of_packing_plans[packing_plan.id]
@@ -215,4 +218,6 @@ def evaluate_in_parallel(
     ]
     # the stability checks of the packing plans that are still pending after all retries failed
     failed_packing_plan_ids = [plan.id for plan in pending_packing_plans] + failed_kpi_packing_plan_ids
-    return ParallelEvaluationResult(kpis_in_order_of_packing_plans, failed_packing_plan_ids)
+    return ParallelEvaluationResult(
+        kpis_in_order_of_packing_plans, failed_packing_plan_ids, start_time, duration_seconds
+    )

@@ -2,6 +2,7 @@
 
 import dataclasses
 import threading
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -130,6 +131,21 @@ def test_evaluate_in_parallel(tmp_path: Path, orders: dict[str, Order], packing_
     assert [kpis["order_id"] for kpis in result.kpis] == ids
     assert result.kpis == expected_kpis(tmp_path, orders, packing_plans, ids)
     assert result.failed_packing_plan_ids == []
+
+
+def test_evaluate_in_parallel_measures_the_start_and_the_duration(
+    tmp_path: Path, orders: dict[str, Order], packing_plans: list[PackingPlan]
+) -> None:
+    """Tests whether the result has the time at which the evaluation started and how long it took."""
+    before = datetime.now()
+
+    result = evaluate_in_parallel(
+        packing_plans, orders, FakeStabilityCheck(tmp_path), tmp_path, number_of_workers=2, retries=0
+    )
+
+    after = datetime.now()
+    assert before <= result.start_time <= after
+    assert 0 < result.duration_seconds <= (after - before).total_seconds()
 
 
 def test_evaluate_in_parallel_starts_with_the_biggest_order(

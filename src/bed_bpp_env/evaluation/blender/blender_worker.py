@@ -192,17 +192,32 @@ class BlenderWorker:
 class BlenderWorkerPool:
     """
     A fixed number of long-running Blender instances. A stability check is run by the next free instance, so the pool
-    can be used by as many threads as it has instances. Use it as context manager to end all instances.
+    can be used by as many threads as it has instances. Use it as context manager to end all instances. The method
+    `run_stability_check` is a `StabilityCheck`.
     """
 
-    def __init__(self, blender_path: Path, number_of_workers: int, **worker_kwargs: Path | float) -> None:
+    def __init__(
+        self,
+        blender_path: Path,
+        number_of_workers: int,
+        template_path: Path = TEMPLATE_BLEND_PATH,
+        worker_script_path: Path = WORKER_SCRIPT_PATH,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    ) -> None:
         """
         Args:
             blender_path (Path): The path to Blender.
             number_of_workers (int): The number of Blender instances. They are only started when they are needed.
-            **worker_kwargs (Path | float): Further arguments for every `BlenderWorker`, e.g., `timeout_seconds`.
+            template_path (Path): The path to the template Blender file. Defaults to the template of the package.
+            worker_script_path (Path): The path to the script that runs in Blender. Defaults to
+                `stability_check_worker.py`.
+            timeout_seconds (float): The time in seconds that a single stability check may take before its Blender
+                instance is killed. Defaults to `DEFAULT_TIMEOUT_SECONDS`.
         """
-        self._workers = [BlenderWorker(blender_path, **worker_kwargs) for _ in range(number_of_workers)]
+        self._workers = [
+            BlenderWorker(blender_path, template_path, worker_script_path, timeout_seconds)
+            for _ in range(number_of_workers)
+        ]
         """All Blender instances of this pool."""
         self._idle_workers: queue.Queue[BlenderWorker] = queue.Queue()
         """The Blender instances that do not run a stability check at the moment."""

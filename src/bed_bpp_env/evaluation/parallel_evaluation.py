@@ -78,7 +78,7 @@ def evaluate_in_parallel(
     run_stability_check: Callable[[PackingPlan], None],
     evaluation_output_dir: Path,
     number_of_workers: int,
-    retries: int = 0,
+    retries: int,
 ) -> ParallelEvaluationResult:
     """
     Runs the stability checks of the packing plans in parallel, beginning with the biggest orders, and calculates the
@@ -95,7 +95,7 @@ def evaluate_in_parallel(
             result to the file `stability.txt` in `evaluation_output_dir`. It is called in a thread.
         evaluation_output_dir (Path): The directory that contains the results of the stability checks.
         number_of_workers (int): The number of stability checks and KPI calculations that run in parallel.
-        retries (int): How often a failed stability check is run again. Defaults to 0, i.e., no retries.
+        retries (int): How often a failed stability check is run again. 0 means that no stability check is repeated.
 
     Returns:
         ParallelEvaluationResult: The KPIs of the packing plans and the IDs of the packing plans that still failed

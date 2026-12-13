@@ -12,20 +12,20 @@ packing plan gets its own Blender instance, as before, and the script asks wheth
 """
 
 import logging
-from collections.abc import Callable
 from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 
 from bed_bpp_env.data_model.order import Order
 from bed_bpp_env.data_model.packing_plan import PackingPlan
+from bed_bpp_env.evaluation.blender.stability_check import StabilityCheck
 
 logger = logging.getLogger(__name__)
 
 
 def run_stability_check(
     packing_plan: PackingPlan,
-    stability_check: Callable[..., object],
+    stability_check: StabilityCheck,
     orders: dict[str, Order],
     color_database: dict[str, dict[str, str]],
     output_dir: Path,
@@ -36,8 +36,7 @@ def run_stability_check(
 
     Args:
         packing_plan (PackingPlan): The packing plan that is checked.
-        stability_check (Callable[..., object]): Runs a Blender stability check. It is called with the keyword arguments
-            `order`, `packing_plan`, `output_dir`, `colors` and `render_scene`.
+        stability_check (StabilityCheck): Runs a Blender stability check.
         orders (dict[str, Order]): The orders of the packing plans with the ID of the packing plan as key.
         color_database (dict[str, dict[str, str]]): The colors of the items with the order IDs as keys.
         output_dir (Path): The directory the output is written to.

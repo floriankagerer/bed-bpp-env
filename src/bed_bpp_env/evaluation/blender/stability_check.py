@@ -1,7 +1,8 @@
 """Module to evaluate the stability of a packing plan with Blender."""
 
-from pathlib import Path
 import subprocess
+from pathlib import Path
+from typing import Protocol
 
 from bed_bpp_env.data_model.order import Order
 from bed_bpp_env.data_model.packing_plan import PackingPlan
@@ -11,6 +12,27 @@ TEMPLATE_BLEND_PATH = Path(__file__).parent / "template.blend"
 
 SCENE_CREATION_SCRIPT_PATH = Path(__file__).parent / "scene_creation.py"
 """The path to the script that generates the Blender scene."""
+
+
+class StabilityCheck(Protocol):
+    """
+    Runs the Blender stability check of a packing plan. The check of `BlenderWorkerPool` and the one that starts a new
+    Blender instance for every packing plan, `run_blender_stability_check_in_subprocess` with its Blender path and its
+    mode bound, can be used wherever a stability check is needed. A failed check raises an error.
+    """
+
+    def __call__(
+        self, *, order: Order, packing_plan: PackingPlan, output_dir: Path, colors: dict, render_scene: bool
+    ) -> object:
+        """
+        Args:
+            order (Order): The order for that the packing plan was generated.
+            packing_plan (PackingPlan): The packing plan that is evaluated.
+            output_dir (Path): The directory the output is written to, i.e., `stability.txt` and the renders.
+            colors (dict): The colors that are used for coloring the items.
+            render_scene (bool): Indicates whether the scene is rendered.
+        """
+        ...
 
 
 def _build_stability_check_cmd(

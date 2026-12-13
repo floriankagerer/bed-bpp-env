@@ -216,7 +216,14 @@ def test_timeout_is_per_check(fake_blender: Path, tmp_path: Path, order: Order, 
     assert number_of_starts(fake_blender) == 1
 
 
-def test_pool_passes_the_timeout_to_its_instances(fake_blender: Path) -> None:
-    """Tests whether the timeout of the pool is used by every Blender instance."""
-    with BlenderWorkerPool(fake_blender, number_of_workers=2, timeout_seconds=7.5) as pool:
+def test_pool_passes_its_settings_to_its_instances(fake_blender: Path) -> None:
+    """Tests whether the template, the script and the timeout of the pool are used by every Blender instance."""
+    with BlenderWorkerPool(
+        fake_blender,
+        number_of_workers=2,
+        template_path=Path("template.blend"),
+        worker_script_path=Path("worker.py"),
+        timeout_seconds=7.5,
+    ) as pool:
         assert [worker._timeout_seconds for worker in pool._workers] == [7.5, 7.5]
+        assert [worker._command[2:5] for worker in pool._workers] == [["template.blend", "--python", "worker.py"]] * 2

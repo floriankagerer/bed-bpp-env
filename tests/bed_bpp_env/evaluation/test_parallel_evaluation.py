@@ -124,7 +124,7 @@ def test_evaluate_in_parallel(tmp_path: Path, orders: dict[str, Order], packing_
     """Tests whether the KPIs are the same as calculated sequentially and in the order of the given packing plans."""
     stability_check = FakeStabilityCheck(tmp_path)
 
-    result = evaluate_in_parallel(packing_plans, orders, stability_check, tmp_path, number_of_workers=2)
+    result = evaluate_in_parallel(packing_plans, orders, stability_check, tmp_path, number_of_workers=2, retries=0)
 
     ids = [plan.id for plan in packing_plans]
     assert [kpis["order_id"] for kpis in result.kpis] == ids
@@ -138,7 +138,7 @@ def test_evaluate_in_parallel_starts_with_the_biggest_order(
     """Tests whether the stability checks are started from the biggest to the smallest order with a single worker."""
     stability_check = FakeStabilityCheck(tmp_path)
 
-    evaluate_in_parallel(packing_plans, orders, stability_check, tmp_path, number_of_workers=1)
+    evaluate_in_parallel(packing_plans, orders, stability_check, tmp_path, number_of_workers=1, retries=0)
 
     assert stability_check.called_ids == ["00100004", "00100001", "00100002", "00100003", "00100408"]
 
@@ -149,7 +149,7 @@ def test_evaluate_in_parallel_with_failing_stability_check(
     """Tests whether a failing stability check is reported and the other packing plans are still evaluated."""
     stability_check = FakeStabilityCheck(tmp_path, failing_ids=("00100002",))
 
-    result = evaluate_in_parallel(packing_plans, orders, stability_check, tmp_path, number_of_workers=2)
+    result = evaluate_in_parallel(packing_plans, orders, stability_check, tmp_path, number_of_workers=2, retries=0)
 
     assert result.failed_packing_plan_ids == ["00100002"]
     assert [kpis["order_id"] for kpis in result.kpis] == ["00100408", "00100001", "00100003", "00100004"]
@@ -165,8 +165,10 @@ def test_evaluate_in_parallel_with_failing_kpi_calculation(
         "00100003": dataclasses.replace(order, properties=dataclasses.replace(order.properties, target="unknown")),
     }
 
+    stability_check = FakeStabilityCheck(tmp_path)
+
     result = evaluate_in_parallel(
-        packing_plans, orders_with_unknown_target, FakeStabilityCheck(tmp_path), tmp_path, number_of_workers=2
+        packing_plans, orders_with_unknown_target, stability_check, tmp_path, number_of_workers=2, retries=0
     )
 
     assert result.failed_packing_plan_ids == ["00100003"]
@@ -206,10 +208,10 @@ def test_evaluate_in_parallel_reports_checks_that_fail_in_all_retries(
 def test_evaluate_in_parallel_without_retries(
     tmp_path: Path, orders: dict[str, Order], packing_plans: list[PackingPlan]
 ) -> None:
-    """Tests whether a failed check is not repeated by default."""
+    """Tests whether a failed check is not repeated if the number of retries is 0."""
     stability_check = FakeStabilityCheck(tmp_path, failures_before_success={"00100002": 1})
 
-    result = evaluate_in_parallel(packing_plans, orders, stability_check, tmp_path, number_of_workers=2)
+    result = evaluate_in_parallel(packing_plans, orders, stability_check, tmp_path, number_of_workers=2, retries=0)
 
     assert stability_check.called_ids.count("00100002") == 1
     assert result.failed_packing_plan_ids == ["00100002"]

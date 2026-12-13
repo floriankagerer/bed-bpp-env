@@ -49,6 +49,9 @@ def _build_stability_check_cmd(
         blender_path.as_posix(),
         # here would be the flag that indicates whether Blender is run in background
         blender_template.as_posix(),
+        # without this, Blender ends with exit code 0 although the scene script raised an error
+        "--python-exit-code",
+        "1",
         "--python",
         scene_generation_script.as_posix(),
         "--python-use-system-env",
@@ -93,6 +96,10 @@ def run_blender_stability_check_in_subprocess(
         colors (dict): The colors that are used for coloring the items.
         run_blender_in_background (bool): Indicates whether Blender is run in background. Defaults to `True`.
         render_scene (bool): Indicates whether the scene is rendered. Defaults to `False`.
+
+    Raises:
+        subprocess.CalledProcessError: If Blender crashes or the scene script raises an error, i.e., Blender ends with
+            an exit code other than 0.
     """
     cmd = _build_stability_check_cmd(
         blender_path=blender_path,
@@ -105,4 +112,4 @@ def run_blender_stability_check_in_subprocess(
         run_blender_in_background=run_blender_in_background,
         render_scene=render_scene,
     )
-    subprocess.run(cmd, shell=False)
+    subprocess.run(cmd, shell=False, check=True)

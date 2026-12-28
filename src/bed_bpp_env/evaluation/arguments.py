@@ -6,6 +6,7 @@ dataclass `EvaluationArguments`.
 import argparse
 import os
 
+from bed_bpp_env.evaluation.blender.blender_worker import DEFAULT_TIMEOUT_SECONDS
 from bed_bpp_env.utils import getPathToExampleData
 
 ARG_NAME_ORDER_PATH = "data"
@@ -13,9 +14,14 @@ ARG_NAME_PACKING_PLAN_PATH = "packing_plan"
 ARG_NAME_BLENDER_BACKGROUND = "background"
 ARG_NAME_RENDER_SCENE = "render"
 ARG_NAME_WORKERS = "workers"
+ARG_NAME_TIMEOUT = "timeout"
+ARG_NAME_RETRIES = "retries"
 
 DEFAULT_NUMBER_OF_WORKERS = max(1, (os.cpu_count() or 2) - 1)
 """The default number of Blender stability checks that run at the same time. One core is left for the main process."""
+
+DEFAULT_RETRIES = 1
+"""The default number of times a failed stability check is run again."""
 
 
 def add_evaluation_arguments(parser: argparse._ActionsContainer) -> None:
@@ -58,4 +64,20 @@ def add_evaluation_arguments(parser: argparse._ActionsContainer) -> None:
         default=DEFAULT_NUMBER_OF_WORKERS,
         help="Defines how many stability checks and how many KPI calculations run in parallel. Defaults to the number "
         "of CPU cores minus one.",
+    )
+    parser.add_argument(
+        f"--{ARG_NAME_TIMEOUT}",
+        type=float,
+        default=DEFAULT_TIMEOUT_SECONDS,
+        help="Defines how many seconds a single stability check may take, including rendering, before Blender is "
+        f"stopped and the order counts as failed. Only applies if Blender runs in background. Defaults to "
+        f"{DEFAULT_TIMEOUT_SECONDS:g} seconds.",
+    )
+    parser.add_argument(
+        f"--{ARG_NAME_RETRIES}",
+        type=int,
+        default=DEFAULT_RETRIES,
+        help="Defines how often a failed stability check, e.g., after a crash or a timeout of Blender, is run again. "
+        "The retries run after all other stability checks. 0 turns retrying off. Defaults to "
+        f"{DEFAULT_RETRIES}.",
     )

@@ -8,7 +8,6 @@ needed.
 
 import dataclasses
 import platform
-import re
 import subprocess
 from collections.abc import Callable
 from datetime import datetime
@@ -21,11 +20,9 @@ from openpyxl import load_workbook
 import bed_bpp_env.evaluation.packing_plan_evaluator as evaluator_module
 from bed_bpp_env.data_model.order import Order
 from bed_bpp_env.data_model.packing_plan import PackingPlan
-from bed_bpp_env.evaluation import EVALOUTPUTDIR
 from bed_bpp_env.evaluation.packing_plan_evaluator import (
     FIRST_COLUMN_PADDING,
     STABILITY_Z_THRESHOLD,
-    START_TIME_FORMAT,
     UNKNOWN,
     PackingPlanEvaluator,
     get_commit_of_evaluator,
@@ -144,11 +141,6 @@ def stable_evaluator(tmp_path: Path, orders: dict[str, Order]) -> PackingPlanEva
     """An evaluator for which the Blender stability check found every order stable."""
     _write_stability_file(tmp_path, dict.fromkeys(orders, STABLE_Z_MOVEMENT))
     return PackingPlanEvaluator(tmp_path)
-
-
-def test_default_evaluation_output_dir() -> None:
-    """Tests whether the evaluator reads the stability file of the current run if no folder is given."""
-    assert PackingPlanEvaluator()._evaluation_output_dir == EVALOUTPUTDIR
 
 
 @pytest.mark.parametrize("order_id", list(EXPECTED_KPIS))
@@ -405,7 +397,7 @@ def test_write_to_file_writes_info_sheet(
     orders: dict[str, Order],
     packing_plans: dict[str, PackingPlan],
 ) -> None:
-    """Tests whether the sheet `info` contains the platform, the Blender version and the commit of the evaluator."""
+    """Tests whether the sheet `info` contains the information about the run, the platform and the commit."""
     output_dir = tmp_path / "output"
     monkeypatch.setattr(evaluator_module, "EVALOUTPUTDIR", output_dir)
     monkeypatch.setattr(evaluator_module, "get_commit_of_evaluator", lambda: "abc1234")
@@ -417,17 +409,19 @@ def test_write_to_file_writes_info_sheet(
         blender_version="Blender 4.5.4 LTS",
         script_name="script_evaluate_packing_plan.py",
         arguments={"data": Path("example_data/5_bed-bpp.json"), "workers": 4, "background": True},
+        start_time=datetime(2026, 12, 13, 19, 40, 54, 987654),
+        duration_seconds=2.45678,
     )
 
     info = pd.read_excel(output_dir / "evaluation.xlsx", sheet_name="info", header=None, index_col=0)[1].to_dict()
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", info.pop("evaluation_start"))
-    assert info.pop("evaluation_duration/s") >= 0
     assert info == {
         "platform": platform.platform(),
         "blender_version": "Blender 4.5.4 LTS",
         "evaluator_commit": "abc1234",
         "evaluator_script": "script_evaluate_packing_plan.py",
         "arguments": '{\n  "data": "example_data/5_bed-bpp.json",\n  "workers": 4,\n  "background": true\n}',
+        "evaluation_start": "2026-12-13 19:40:54",
+        "evaluation_duration/s": 2.457,
     }
 
     # the commit is a link
@@ -443,7 +437,7 @@ def test_write_to_file_marks_unknown_run_information(
     orders: dict[str, Order],
     packing_plans: dict[str, PackingPlan],
 ) -> None:
-    """Tests whether the Blender version and script are `"unknown"` and the arguments empty if they are not given."""
+    """Tests whether the run information is `"unknown"` and the arguments are empty if they are not given."""
     output_dir = tmp_path / "output"
     monkeypatch.setattr(evaluator_module, "EVALOUTPUTDIR", output_dir)
     evaluate_all(stable_evaluator, orders, packing_plans)
@@ -454,6 +448,8 @@ def test_write_to_file_marks_unknown_run_information(
     assert info["blender_version"] == UNKNOWN
     assert info["evaluator_script"] == UNKNOWN
     assert info["arguments"] == "{}"
+    assert info["evaluation_start"] == UNKNOWN
+    assert info["evaluation_duration/s"] == UNKNOWN
 
 
 def test_write_to_file_without_link_if_url_is_unknown(
@@ -560,49 +556,6 @@ def test_get_github_url_of_evaluator_if_it_cannot_be_determined(
     monkeypatch.setattr(evaluator_module, "_run_git", raise_error)
 
     assert get_github_url_of_evaluator("abc1234") is None
-
-
-def test_write_to_file_writes_the_start_of_the_evaluation(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    orders: dict[str, Order],
-    packing_plans: dict[str, PackingPlan],
-) -> None:
-    """Tests whether the start time is the time at which the evaluator was created, not the time of writing."""
-    output_dir = tmp_path / "output"
-    monkeypatch.setattr(evaluator_module, "EVALOUTPUTDIR", output_dir)
-    _write_stability_file(tmp_path, dict.fromkeys(orders, STABLE_Z_MOVEMENT))
-    before = datetime.now().replace(microsecond=0)
-    evaluator = PackingPlanEvaluator(tmp_path)
-    after = datetime.now()
-    evaluate_all(evaluator, orders, packing_plans)
-
-    evaluator.write_to_file(NUMBER_OF_ITEMS_IN_ORDERS)
-
-    info = pd.read_excel(output_dir / "evaluation.xlsx", sheet_name="info", header=None, index_col=0)[1].to_dict()
-    start_time = datetime.strptime(info["evaluation_start"], START_TIME_FORMAT)
-    assert before <= start_time <= after
-
-
-def test_write_to_file_writes_the_duration_of_the_evaluation(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    orders: dict[str, Order],
-    packing_plans: dict[str, PackingPlan],
-) -> None:
-    """Tests whether the duration is the time from the creation of the evaluator until writing, in seconds."""
-    output_dir = tmp_path / "output"
-    monkeypatch.setattr(evaluator_module, "EVALOUTPUTDIR", output_dir)
-    performance_counter_values = iter([100.0, 102.45678])
-    monkeypatch.setattr(evaluator_module, "perf_counter", lambda: next(performance_counter_values))
-    _write_stability_file(tmp_path, dict.fromkeys(orders, STABLE_Z_MOVEMENT))
-    evaluator = PackingPlanEvaluator(tmp_path)
-    evaluate_all(evaluator, orders, packing_plans)
-
-    evaluator.write_to_file(NUMBER_OF_ITEMS_IN_ORDERS)
-
-    info = pd.read_excel(output_dir / "evaluation.xlsx", sheet_name="info", header=None, index_col=0)[1].to_dict()
-    assert info["evaluation_duration/s"] == pytest.approx(2.457)
 
 
 def test_write_to_file_fits_the_width_of_the_first_column(

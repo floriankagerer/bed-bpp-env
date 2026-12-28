@@ -6,6 +6,8 @@ installed, and they can be left out with `pytest -m "not blender"`.
 
 import ast
 import dataclasses
+import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -23,6 +25,9 @@ ORDER_IDS = ["00100408", "00100003"]
 """The two smallest orders of `5_bed-bpp.json`, so that the tests are fast. The second one is run in the Blender
 instance that already ran the first one, which shows whether an instance keeps something from the previous order."""
 
+SOURCE_DIR = Path(__file__).parents[3] / "src"
+"""The directory that contains the package `bed_bpp_env`."""
+
 
 def find_blender() -> Path | None:
     """Returns the path to Blender, or `None` if Blender is not installed at the configured or the default path."""
@@ -37,6 +42,18 @@ pytestmark = [
     pytest.mark.blender,
     pytest.mark.skipif(find_blender() is None, reason="Blender is not installed"),
 ]
+
+
+@pytest.fixture(scope="module", autouse=True)
+def source_dir_for_blender() -> Iterator[None]:
+    """
+    Makes the package importable in Blender. The setting `pythonpath` of pytest only applies to the test process, so
+    Blender, which is started with `--python-use-system-env`, needs the source directory in `PYTHONPATH`.
+    """
+    paths = [str(SOURCE_DIR), os.environ.get("PYTHONPATH", "")]
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(path for path in paths if path))
+        yield
 
 
 @pytest.fixture(scope="module")
